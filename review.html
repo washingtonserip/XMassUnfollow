@@ -17,9 +17,17 @@
         <button id="xTabButton" class="tab-link" type="button" disabled>View X tab</button>
       </header>
 
+      <nav class="view-tabs" aria-label="Extension sections" role="tablist">
+        <button id="scanTab" type="button" role="tab" aria-controls="scanPanel" aria-selected="true" tabindex="0">Scan &amp; review</button>
+        <button id="cacheTab" type="button" role="tab" aria-controls="cachePanel" aria-selected="false" tabindex="-1">Cache</button>
+        <button id="debugTab" type="button" role="tab" aria-controls="debugPanel" aria-selected="false" tabindex="-1">Debug</button>
+      </nav>
       <div id="pageNotice" class="notice" role="status"></div>
 
+      <div id="scanPanel" class="view-panel" role="tabpanel" aria-labelledby="scanTab">
       <form id="settingsForm">
+        <section class="settings-column" aria-labelledby="settingsHeading">
+        <h2 id="settingsHeading" class="panel-title">Scan setup</h2>
         <div class="field-row">
           <label for="scanLimit">Scan up to</label>
           <div class="number-wrap"><input id="scanLimit" type="number" min="1" max="500" value="20" required /><span>profiles</span></div>
@@ -30,16 +38,73 @@
         </div>
 
         <div class="section-title">Filters</div>
-        <label class="text-field" for="include">Name or @handle contains
-          <input id="include" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
-        </label>
-        <label class="text-field" for="exclude">Exclude name or @handle containing
-          <input id="exclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
-        </label>
-        <label class="check-row"><input id="skipVerified" type="checkbox" /><span>Keep verified accounts</span></label>
-        <label class="check-row"><input id="skipFollowers" type="checkbox" /><span>Keep accounts that follow you</span></label>
+        <details class="filter-group" id="identityGroup" open>
+          <summary>Name &amp; handle <span class="filter-badge" id="identityBadge" hidden></span></summary>
+          <div class="filter-content">
+            <label class="text-field" for="include">Name or @handle contains
+              <input id="include" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
+            </label>
+            <label class="text-field" for="exclude">Exclude name or @handle containing
+              <input id="exclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
+            </label>
+          </div>
+        </details>
+        <details class="filter-group" id="bioGroup">
+          <summary>Bio <span class="filter-badge" id="bioBadge" hidden></span></summary>
+          <div class="filter-content">
+            <label class="text-field" for="bioMode">Bio status
+              <select id="bioMode">
+                <option value="any">Any</option>
+                <option value="has">Has a bio</option>
+                <option value="none">No bio</option>
+              </select>
+            </label>
+            <label class="text-field" for="bioInclude">Bio contains
+              <input id="bioInclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
+            </label>
+            <label class="text-field" for="bioExclude">Exclude bio containing
+              <input id="bioExclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
+            </label>
+          </div>
+        </details>
+        <details class="filter-group" id="audienceGroup">
+          <summary>Followers &amp; following <span class="filter-badge" id="audienceBadge" hidden></span></summary>
+          <div class="filter-content">
+            <div class="count-heading">Followers</div>
+            <div class="count-range">
+              <label class="text-field" for="followersMin">At least
+                <input id="followersMin" type="number" min="0" step="1" placeholder="Any" />
+              </label>
+              <label class="text-field" for="followersMax">At most
+                <input id="followersMax" type="number" min="0" step="1" placeholder="Any" />
+              </label>
+            </div>
+            <div class="count-heading">Following</div>
+            <div class="count-range">
+              <label class="text-field" for="followingMin">At least
+                <input id="followingMin" type="number" min="0" step="1" placeholder="Any" />
+              </label>
+              <label class="text-field" for="followingMax">At most
+                <input id="followingMax" type="number" min="0" step="1" placeholder="Any" />
+              </label>
+            </div>
+            <p class="count-note">Count filters read each profile page, so scans take longer. X may round large counts. Remove a profile from the Cache tab to retry an unavailable count.</p>
+          </div>
+        </details>
+        <details class="filter-group" id="keepGroup">
+          <summary>Accounts to keep <span class="filter-badge" id="keepBadge" hidden></span></summary>
+          <div class="filter-content">
+            <label class="check-row"><input id="skipVerified" type="checkbox" /><span>Keep verified accounts</span></label>
+            <label class="check-row"><input id="skipFollowers" type="checkbox" /><span>Keep accounts that follow you</span></label>
+          </div>
+        </details>
 
         <button id="scanButton" class="primary" type="button">Scan Following page</button>
+        <p class="cache-note">Repeat scans reuse saved profile details. Manage them in the Cache tab.</p>
+        </section>
+
+        <section class="results-column" aria-labelledby="resultsHeading">
+        <h2 id="resultsHeading" class="panel-title">Profiles to review</h2>
         <div class="preview" id="preview" aria-live="polite">Scan the page to see matching profiles.</div>
         <div id="review" hidden>
           <div class="review-header">
@@ -50,10 +115,55 @@
         </div>
         <button id="startButton" class="primary" type="submit" disabled>Unfollow selected profiles</button>
         <button id="stopButton" class="secondary" type="button" hidden>Stop</button>
+        <div class="progress" id="progress" role="status" aria-live="polite"></div>
+        </section>
       </form>
 
-      <div class="progress" id="progress" role="status" aria-live="polite"></div>
       <p class="footnote">This review tab is linked to the X Following tab you opened it from. Keep both tabs open while it runs.</p>
+      </div>
+
+      <section id="cachePanel" class="view-panel cache-panel" role="tabpanel" aria-labelledby="cacheTab" hidden>
+        <div class="cache-heading">
+          <div>
+            <h2 id="cacheTitle">Scan history</h2>
+            <p id="cacheSummary">Open the Cache tab to see previously checked profiles.</p>
+          </div>
+          <div class="cache-actions">
+            <button id="loadCacheDetailsButton" type="button" disabled>Load missing details</button>
+            <button id="stopCacheDetailsButton" class="secondary" type="button" hidden>Stop loading</button>
+            <button id="refreshCacheButton" type="button">Refresh</button>
+            <button id="clearCacheButton" class="secondary" type="button" disabled>Clear all</button>
+          </div>
+        </div>
+        <p id="cacheProgress" class="cache-progress" role="status" aria-live="polite"></p>
+        <label class="text-field" for="cacheSearch">Find a cached profile
+          <input id="cacheSearch" type="search" placeholder="Search names, handles, or bios" autocomplete="off" />
+        </label>
+        <div id="cacheList" class="cache-list" aria-live="polite"></div>
+        <p id="cacheListNote" class="cache-note"></p>
+      </section>
+
+      <section id="debugPanel" class="view-panel debug-panel" role="tabpanel" aria-labelledby="debugTab" hidden>
+        <div class="debug-heading">
+          <div>
+            <h2>Debug log</h2>
+            <p id="debugSummary">Errors and warnings saved on this device.</p>
+          </div>
+          <div class="debug-actions">
+            <button id="refreshDebugButton" type="button">Refresh</button>
+            <button id="clearDebugButton" class="secondary" type="button" disabled>Clear log</button>
+          </div>
+        </div>
+        <label class="text-field debug-filter" for="debugLevel">Show
+          <select id="debugLevel">
+            <option value="all">All entries</option>
+            <option value="error">Errors</option>
+            <option value="warning">Warnings</option>
+          </select>
+        </label>
+        <div id="debugList" class="debug-list" aria-live="polite"></div>
+        <p class="cache-note">The newest 200 entries are kept across extension restarts. Repeated issues are grouped.</p>
+      </section>
     </main>
     <script src="review.js"></script>
   </body>

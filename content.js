@@ -2,15 +2,31 @@
   const cellSelector = '[data-testid="UserCell"]';
   const handlePattern = /^\/[A-Za-z0-9_]{1,15}\/?$/;
   let job = null;
+  let cacheBusy = false;
   let scan = null;
-  let status = { phase: "idle", unfollowed: 0, scanned: 0, target: 0, message: "Scan the page to review profiles." };
+  let status = { phase: "idle", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, target: 0, message: "Scan the page to review profiles." };
+
+  function logIssue(level, message, context = location.pathname, stack = "") {
+    try {
+      void chrome.runtime.sendMessage({ type: "DEBUG_LOG", level, source: "Following page", message, context, stack }).catch(() => {});
+    } catch { /* The extension may be reloading while a run ends. */ }
+  }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isFollowingPage = () => /^\/[A-Za-z0-9_]{1,15}\/following\/?$/.test(location.pathname);
 
-  function profileFromCell(cell) {
-    const anchor = [...cell.querySelectorAll('a[href^="/"]')]
+  function profileAnchorFromCell(cell) {
+    return [...cell.querySelectorAll('a[href^="/"]')]
       .find((a) => handlePattern.test(new URL(a.href).pathname));
+  }
+
+  function handleFromCell(cell) {
+    const anchor = profileAnchorFromCell(cell);
+    return anchor ? new URL(anchor.href).pathname.split("/")[1] : null;
+  }
+
+  function profileFromCell(cell) {
+    const anchor = profileAnchorFromCell(cell);
     if (!anchor) return null;
     const handle = new URL(anchor.href).pathname.split("/")[1];
     const nameBlock = cell.querySelector('[data-testid="User-Name"]');
@@ -34,7 +50,64 @@
     const bio = (bioNode?.innerText || bioNode?.textContent || "").replace(/\s+/g, " ").trim();
     const verified = Boolean(cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"]'));
     const followsYou = [...cell.querySelectorAll("span")].some((s) => s.textContent.trim() === "Follows you");
-    return { handle, name, bio, avatarUrl, verified, followsYou, cell };
+    return { handle, name, bio, avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
+  }
+
+  function parseDisplayedCount(label) {
+    const compact = label.replace(/\s+/gu, "").toLowerCase();
+    const match = compact.match(/^([\d.,]+)(.*)$/u);
+    if (!match) return null;
+    const [, digits, unit] = match;
+    if (!unit) {
+      const value = Number(digits.replace(/[.,]/g, ""));
+      return Number.isFinite(value) ? value : null;
+    }
+    const multiplier = { k: 1e3, mil: 1e3, m: 1e6, mi: 1e6, b: 1e9, bi: 1e9, 万: 1e4, 億: 1e8 }[unit];
+    if (!multiplier) return null;
+    const value = Number(digits.replace(",", "."));
+    return Number.isFinite(value) ? Math.round(value * multiplier) : null;
+  }
+
+  async function readProfileDetails(handle) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(new URL(`/${handle}`, location.origin), { credentials: "same-origin", signal: controller.signal });
+      if (!response.ok) {
+        logIssue("warning", `Could not load profile details (HTTP ${response.status}).`, `@${handle}`);
+        return null;
+      }
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const links = [...doc.querySelectorAll('a[href]')];
+      const linkFor = (suffix) => links.find((link) => {
+        try { return new URL(link.href, response.url).pathname.toLowerCase() === `/${handle.toLowerCase()}/${suffix}`; }
+        catch { return false; }
+      });
+      const following = linkFor("following");
+      const followers = linkFor("followers") || linkFor("verified_followers");
+      const followingLabel = following?.querySelector("span")?.textContent?.trim() || "";
+      const followersLabel = followers?.querySelector("span")?.textContent?.trim() || "";
+      if (!followingLabel || !followersLabel) logIssue("warning", "Follower or following count was unavailable.", `@${handle}`);
+      const name = doc.querySelector("main h1")?.textContent?.trim() || handle;
+      const bio = (doc.querySelector('[data-testid="UserDescription"], main [dir="auto"].whitespace-pre-wrap')?.textContent || "").replace(/\s+/g, " ").trim();
+      const avatar = links.find((link) => {
+        try { return new URL(link.href, response.url).pathname.toLowerCase() === `/${handle.toLowerCase()}/photo`; }
+        catch { return false; }
+      })?.querySelector("img") || doc.querySelector('[data-testid="UserAvatar"] img');
+      let avatarUrl = "";
+      try {
+        const url = new URL(avatar?.src || "", response.url);
+        if (url.protocol === "https:" && url.hostname.endsWith(".twimg.com")) avatarUrl = url.href;
+      } catch { /* Leave the avatar empty when X provides no image. */ }
+      return {
+        followersCount: parseDisplayedCount(followersLabel), followingCount: parseDisplayedCount(followingLabel),
+        followersLabel, followingLabel, name, bio, avatarUrl
+      };
+    } catch (error) {
+      logIssue("warning", `Could not read profile details: ${error.message}`, `@${handle}`);
+      return null;
+    }
+    finally { clearTimeout(timeout); }
   }
 
   function followingButton(cell) {
@@ -49,6 +122,15 @@
     const haystack = `${profile.name} @${profile.handle}`.toLocaleLowerCase();
     if (settings.include && !haystack.includes(settings.include.toLocaleLowerCase())) return false;
     if (settings.exclude && haystack.includes(settings.exclude.toLocaleLowerCase())) return false;
+    const bio = profile.bio.toLocaleLowerCase();
+    if (settings.bioMode === "has" && !bio) return false;
+    if (settings.bioMode === "none" && bio) return false;
+    if (settings.bioInclude && !bio.includes(settings.bioInclude.toLocaleLowerCase())) return false;
+    if (settings.bioExclude && bio.includes(settings.bioExclude.toLocaleLowerCase())) return false;
+    if (settings.followersMin != null && (profile.followersCount == null || profile.followersCount < settings.followersMin)) return false;
+    if (settings.followersMax != null && (profile.followersCount == null || profile.followersCount > settings.followersMax)) return false;
+    if (settings.followingMin != null && (profile.followingCount == null || profile.followingCount < settings.followingMin)) return false;
+    if (settings.followingMax != null && (profile.followingCount == null || profile.followingCount > settings.followingMax)) return false;
     if (settings.skipVerified && profile.verified) return false;
     if (settings.skipFollowers && profile.followsYou) return false;
     return true;
@@ -57,7 +139,67 @@
   function filterKey(settings) {
     return JSON.stringify([settings.scanLimit, (settings.include || "").trim().toLocaleLowerCase(),
       (settings.exclude || "").trim().toLocaleLowerCase(),
+      settings.bioMode || "any", (settings.bioInclude || "").trim().toLocaleLowerCase(),
+      (settings.bioExclude || "").trim().toLocaleLowerCase(),
+      settings.followersMin ?? null, settings.followersMax ?? null,
+      settings.followingMin ?? null, settings.followingMax ?? null,
       Boolean(settings.skipVerified), Boolean(settings.skipFollowers)]);
+  }
+
+  function cacheKey(path) {
+    return `scanHistory:v1:${path.split("/")[1].toLowerCase()}`;
+  }
+
+  function cacheRecord(profile) {
+    return {
+      handle: profile.handle, name: profile.name || profile.handle,
+      bio: profile.bio || "", avatarUrl: profile.avatarUrl || "",
+      followersCount: profile.followersCount ?? null, followingCount: profile.followingCount ?? null,
+      followersLabel: profile.followersLabel || "", followingLabel: profile.followingLabel || "",
+      detailsChecked: Boolean(profile.detailsChecked ?? (profile.followersCount != null && profile.followingCount != null))
+    };
+  }
+
+  function mergeCachedProfile(profile, saved) {
+    if (!saved) return profile;
+    return {
+      ...profile,
+      name: profile.name || saved.name,
+      bio: profile.bio || saved.bio,
+      avatarUrl: profile.avatarUrl || saved.avatarUrl,
+      followersCount: saved.followersCount,
+      followingCount: saved.followingCount,
+      followersLabel: saved.followersLabel,
+      followingLabel: saved.followingLabel,
+      detailsChecked: saved.detailsChecked
+    };
+  }
+
+  function needsRequiredCounts(profile, settings) {
+    return ((settings.followersMin != null || settings.followersMax != null) && profile.followersCount == null) ||
+      ((settings.followingMin != null || settings.followingMax != null) && profile.followingCount == null);
+  }
+
+  async function cachedEntries(path) {
+    const key = cacheKey(path);
+    const saved = await chrome.storage.local.get(key);
+    const entries = new Map();
+    for (const item of Array.isArray(saved[key]) ? saved[key] : []) {
+      const handle = typeof item === "string" ? item : item?.handle;
+      if (typeof handle !== "string" || !/^[A-Za-z0-9_]{1,15}$/.test(handle)) continue;
+      entries.set(handle.toLowerCase(), cacheRecord(typeof item === "string" ? { handle } : item));
+    }
+    return entries;
+  }
+
+  function needsEnrichment(entry) {
+    return !entry.detailsChecked;
+  }
+
+  function cacheResponse(entries) {
+    return { cache: { owner: location.pathname.split("/")[1], entries: [...entries.values()],
+      missing: [...entries.values()].filter(needsEnrichment).length,
+      busy: Boolean(job || cacheBusy), enriching: job?.type === "enrich", progress: job?.type === "enrich" ? job.progress : null } };
   }
 
   function publicScan(settings) {
@@ -75,7 +217,12 @@
   }
 
   function validSettings(settings) {
+    const validCount = (value) => value == null || (Number.isSafeInteger(value) && value >= 0);
     return settings && Number.isInteger(settings.scanLimit) && settings.scanLimit >= 1 && settings.scanLimit <= 500 &&
+      [undefined, "any", "has", "none"].includes(settings.bioMode) &&
+      [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax].every(validCount) &&
+      (settings.followersMin == null || settings.followersMax == null || settings.followersMin <= settings.followersMax) &&
+      (settings.followingMin == null || settings.followingMax == null || settings.followingMin <= settings.followingMax) &&
       Number.isInteger(settings.delay) && settings.delay >= 2 && settings.delay <= 60;
   }
 
@@ -137,27 +284,63 @@
     const seen = new Set();
     let idle = 0;
     try {
+      const storageKey = cacheKey(run.path);
+      const cached = await cachedEntries(run.path);
       while (!run.stopped) {
         if (location.pathname !== run.path) throw new Error("Page changed. Scan stopped.");
-        const fresh = [...document.querySelectorAll(cellSelector)].map(profileFromCell).filter(Boolean)
-          .filter((p) => !seen.has(p.handle.toLowerCase()));
+        const fresh = [...document.querySelectorAll(cellSelector)]
+          .map((cell) => ({ cell, handle: handleFromCell(cell) }))
+          .filter((p) => p.handle && !seen.has(p.handle.toLowerCase()));
         if (fresh.length) idle = 0;
-        for (const profile of fresh) {
-          if (run.stopped || status.scanned >= run.settings.scanLimit) break;
-          const key = profile.handle.toLowerCase();
+        let cacheChanged = false;
+        for (const entry of fresh) {
+          if (run.stopped || status.scanned + status.reused >= run.settings.scanLimit) break;
+          const key = entry.handle.toLowerCase();
           seen.add(key);
-          status.scanned++;
-          if (matches(profile, run.settings)) {
+          const saved = cached.get(key);
+          const cardProfile = profileFromCell(entry.cell);
+          if (!cardProfile) continue;
+          const profile = mergeCachedProfile(cardProfile, saved);
+          if (saved) status.reused++;
+          else status.scanned++;
+          if (!saved || needsRequiredCounts(profile, run.settings)) {
+            status.message = `Reading profile details for @${profile.handle}…`;
+            const details = await readProfileDetails(profile.handle);
+            if (details) Object.assign(profile, {
+              name: profile.name || details.name, bio: profile.bio || details.bio,
+              avatarUrl: profile.avatarUrl || details.avatarUrl,
+              followersCount: details.followersCount ?? profile.followersCount,
+              followingCount: details.followingCount ?? profile.followingCount,
+              followersLabel: details.followersLabel || profile.followersLabel,
+              followingLabel: details.followingLabel || profile.followingLabel,
+              detailsChecked: (details.followersCount ?? profile.followersCount) != null &&
+                (details.followingCount ?? profile.followingCount) != null
+            });
+            if (run.stopped) break;
+            await sleep(250);
+          }
+          const missingFollowers = (run.settings.followersMin != null || run.settings.followersMax != null) && profile.followersCount == null;
+          const missingFollowing = (run.settings.followingMin != null || run.settings.followingMax != null) && profile.followingCount == null;
+          if (missingFollowers || missingFollowing) status.unavailableCounts++;
+          const record = cacheRecord(profile);
+          if (!saved || JSON.stringify(saved) !== JSON.stringify(record)) {
+            cached.set(key, record);
+            cacheChanged = true;
+          }
+          if (!missingFollowers && !missingFollowing && matches(profile, run.settings)) {
             scan.profiles.set(key, {
               handle: profile.handle, name: profile.name, bio: profile.bio, avatarUrl: profile.avatarUrl,
-              verified: profile.verified, followsYou: profile.followsYou
+              verified: profile.verified, followsYou: profile.followsYou,
+              followersCount: profile.followersCount, followingCount: profile.followingCount,
+              followersLabel: profile.followersLabel, followingLabel: profile.followingLabel
             });
             scan.selected.add(key);
             scan.version++;
           }
         }
-        status.message = `Scanning… ${status.scanned} profiles checked.`;
-        if (run.stopped || status.scanned >= run.settings.scanLimit) break;
+        if (cacheChanged) await chrome.storage.local.set({ [storageKey]: [...cached.values()] });
+        status.message = `Scanning… ${status.scanned} new profiles checked; ${status.reused} cached profiles reused${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}.`;
+        if (run.stopped || status.scanned + status.reused >= run.settings.scanLimit) break;
         window.scrollBy({ top: Math.max(600, window.innerHeight * .8), behavior: "auto" });
         await sleep(900);
         if (!fresh.length) idle++;
@@ -166,13 +349,56 @@
       scan.complete = true;
       status.phase = "ready";
       status.message = run.stopped ? "Scan stopped. Review the profiles found so far." :
-        status.scanned >= run.settings.scanLimit ? "Scan limit reached. Review and select profiles." :
+        status.scanned + status.reused > 0 && status.unavailableCounts === status.scanned + status.reused ? "Could not read required follower or following counts. Remove those profiles from the cache to retry them." :
+        scan.profiles.size === 0 && status.scanned + status.reused > 0 ? "No profiles matched these filters. Adjust filters and scan again." :
+        status.scanned + status.reused >= run.settings.scanLimit ? "Scan limit reached. Review and select profiles." :
+        status.scanned + status.reused === 0 ? "No profiles found on this Following page." :
         "Scan complete. Review and select profiles before unfollowing.";
     } catch (error) {
       scan.complete = true;
       status.phase = "ready";
       status.message = error.message;
+      logIssue("error", error.message, "Scanning Following page", error.stack);
     } finally {
+      job = null;
+    }
+  }
+
+  async function enrichCache(run) {
+    try {
+      const entries = await cachedEntries(run.path);
+      const missing = [...entries.entries()].filter(([, entry]) => needsEnrichment(entry));
+      run.progress.total = missing.length;
+      for (const [key, entry] of missing) {
+        if (run.stopped || location.pathname !== run.path) break;
+        status.message = `Loading details for @${entry.handle}…`;
+        const details = await readProfileDetails(entry.handle);
+        if (details) {
+          entries.set(key, cacheRecord({ ...entry,
+            name: details.name || entry.name, bio: details.bio || entry.bio,
+            avatarUrl: details.avatarUrl || entry.avatarUrl,
+            followersCount: details.followersCount ?? entry.followersCount,
+            followingCount: details.followingCount ?? entry.followingCount,
+            followersLabel: details.followersLabel || entry.followersLabel,
+            followingLabel: details.followingLabel || entry.followingLabel,
+            detailsChecked: details.followersCount != null && details.followingCount != null
+          }));
+          await chrome.storage.local.set({ [cacheKey(run.path)]: [...entries.values()] });
+        }
+        run.progress.done++;
+        if (!run.stopped) await sleep(300);
+      }
+      status.message = run.stopped ? "Stopped loading cache details." :
+        run.progress.done < run.progress.total ? "Page changed. Stopped loading cache details." :
+        `Checked details for ${run.progress.done} cached profiles.`;
+      if (!run.stopped && run.progress.done < run.progress.total) {
+        logIssue("warning", "Page changed while loading cache details.", run.path);
+      }
+    } catch (error) {
+      status.message = `Could not load cache details: ${error.message}`;
+      logIssue("error", error.message, "Loading cache details", error.stack);
+    } finally {
+      status.phase = run.previousPhase;
       job = null;
     }
   }
@@ -190,8 +416,12 @@
         if (fresh.length) emptyScrolls = 0;
         for (const profile of fresh) {
           if (run.stopped || status.unfollowed >= run.selected.size) break;
-          seen.add(profile.handle.toLowerCase());
-          if (!run.selected.has(profile.handle.toLowerCase()) || !matches(profile, run.settings)) continue;
+          const key = profile.handle.toLowerCase();
+          seen.add(key);
+          if (!run.selected.has(key)) continue;
+          const scannedProfile = scan.profiles.get(key);
+          if (!scannedProfile || !matches({ ...scannedProfile, cell: profile.cell,
+            verified: profile.verified, followsYou: profile.followsYou }, run.settings)) continue;
           update(`Checking @${profile.handle}…`);
           if (await unfollow(profile, run)) {
             status.unfollowed++;
@@ -209,8 +439,12 @@
         update("Scanning more profiles…");
       }
       update(run.stopped ? "Stopped." : status.unfollowed >= run.selected.size ? "Selected profiles unfollowed." : "Finished searching for selected profiles.");
+      if (!run.stopped && status.unfollowed < run.selected.size) {
+        logIssue("warning", `Found ${status.unfollowed} of ${run.selected.size} selected profiles to unfollow.`, run.path);
+      }
     } catch (error) {
       update(error.message);
+      logIssue("error", error.message, "Unfollowing selected profiles", error.stack);
     } finally {
       status.phase = "done";
       job = null;
@@ -222,11 +456,11 @@
       reply(response(message.settings || {}));
     } else if (message.type === "SCAN") {
       if (!isFollowingPage()) { reply({ error: "Open a profile’s Following page first." }); return; }
-      if (job) { reply({ error: "A scan or unfollow run is already in progress." }); return; }
+      if (job || cacheBusy) { reply({ error: "A scan or cache update is already in progress." }); return; }
       const settings = message.settings;
       if (!validSettings(settings)) { reply({ error: "Invalid scan limit or pause." }); return; }
       scan = { path: location.pathname, key: filterKey(settings), profiles: new Map(), selected: new Set(), complete: false, version: 1 };
-      status = { phase: "scanning", unfollowed: 0, scanned: 0, target: 0, message: "Scanning…" };
+      status = { phase: "scanning", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, target: 0, message: "Scanning…" };
       job = { type: "scan", stopped: false, settings, path: location.pathname };
       reply(response(settings));
       void scanPage(job);
@@ -246,15 +480,55 @@
       reply(response(message.settings));
     } else if (message.type === "START") {
       const settings = message.settings;
-      if (!isFollowingPage() || job || !validSettings(settings) || !scan?.complete ||
+      if (!isFollowingPage() || job || cacheBusy || !validSettings(settings) || !scan?.complete ||
           scan.path !== location.pathname || scan.key !== filterKey(settings)) {
         reply({ error: "Complete a scan with the current scan limit and filters first." }); return;
       }
       if (!scan.selected.size) { reply({ error: "Select at least one profile." }); return; }
       job = { type: "unfollow", stopped: false, settings, path: location.pathname, selected: new Set(scan.selected) };
-      status = { phase: "unfollowing", unfollowed: 0, scanned: status.scanned, target: scan.selected.size, message: "Starting selected profiles…" };
+      status = { phase: "unfollowing", unfollowed: 0, scanned: status.scanned, reused: status.reused, unavailableCounts: status.unavailableCounts, target: scan.selected.size, message: "Starting selected profiles…" };
       reply(response(settings));
       void runJob(job);
+    } else if (message.type === "GET_CACHE") {
+      if (!isFollowingPage()) { reply({ error: "Open a profile’s Following page first." }); return; }
+      cachedEntries(location.pathname).then((entries) => reply(cacheResponse(entries)))
+        .catch((error) => reply({ error: `Could not read scan history: ${error.message}` }));
+      return true;
+    } else if (message.type === "ENRICH_CACHE") {
+      if (!isFollowingPage()) { reply({ error: "Open a profile’s Following page first." }); return; }
+      if (job || cacheBusy) { reply({ error: "Wait for the current run before loading cache details." }); return; }
+      job = { type: "enrich", stopped: false, path: location.pathname,
+        previousPhase: status.phase, progress: { done: 0, total: 0 } };
+      status.phase = "enriching";
+      status.message = "Loading cached profile details…";
+      reply({ started: true });
+      void enrichCache(job);
+    } else if (message.type === "REMOVE_CACHED") {
+      if (!isFollowingPage()) { reply({ error: "Open a profile’s Following page first." }); return; }
+      if (job || cacheBusy) { reply({ error: "Wait for the current run before editing scan history." }); return; }
+      const handle = String(message.handle || "").toLowerCase();
+      if (!/^[a-z0-9_]{1,15}$/.test(handle)) { reply({ error: "Invalid profile handle." }); return; }
+      cacheBusy = true;
+      const path = location.pathname;
+      cachedEntries(path).then(async (entries) => {
+        entries.delete(handle);
+        if (entries.size) await chrome.storage.local.set({ [cacheKey(path)]: [...entries.values()] });
+        else await chrome.storage.local.remove(cacheKey(path));
+        cacheBusy = false;
+        reply(cacheResponse(entries));
+      }).catch((error) => reply({ error: `Could not remove cached profile: ${error.message}` }))
+        .finally(() => { cacheBusy = false; });
+      return true;
+    } else if (message.type === "CLEAR_CACHE") {
+      if (!isFollowingPage()) { reply({ error: "Open a profile’s Following page first." }); return; }
+      if (job || cacheBusy) { reply({ error: "Stop the current run before resetting scan history." }); return; }
+      cacheBusy = true;
+      chrome.storage.local.remove(cacheKey(location.pathname)).then(() => {
+        update("Scan history reset for this Following page. Start a new scan to check earlier profiles.");
+        reply(response(message.settings || {}));
+      }).catch((error) => reply({ error: `Could not reset scan history: ${error.message}` }))
+        .finally(() => { cacheBusy = false; });
+      return true;
     } else if (message.type === "STOP") {
       if (job) {
         job.stopped = true;
