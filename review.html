@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X Mass Unfollow</title>
+    <link rel="stylesheet" href="review.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="mark" aria-hidden="true">↘</div>
+        <div>
+          <h1>X Mass Unfollow</h1>
+          <p class="subtitle">A smaller following list, on your terms.</p>
+        </div>
+        <button id="xTabButton" class="tab-link" type="button" disabled>View X tab</button>
+      </header>
+
+      <div id="pageNotice" class="notice" role="status"></div>
+
+      <form id="settingsForm">
+        <div class="field-row">
+          <label for="scanLimit">Scan up to</label>
+          <div class="number-wrap"><input id="scanLimit" type="number" min="1" max="500" value="20" required /><span>profiles</span></div>
+        </div>
+        <div class="field-row">
+          <label for="delay">Pause between actions</label>
+          <div class="number-wrap"><input id="delay" type="number" min="2" max="60" value="3" required /><span>seconds</span></div>
+        </div>
+
+        <div class="section-title">Filters</div>
+        <label class="text-field" for="include">Name or @handle contains
+          <input id="include" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
+        </label>
+        <label class="text-field" for="exclude">Exclude name or @handle containing
+          <input id="exclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" />
+        </label>
+        <label class="check-row"><input id="skipVerified" type="checkbox" /><span>Keep verified accounts</span></label>
+        <label class="check-row"><input id="skipFollowers" type="checkbox" /><span>Keep accounts that follow you</span></label>
+
+        <button id="scanButton" class="primary" type="button">Scan Following page</button>
+        <div class="preview" id="preview" aria-live="polite">Scan the page to see matching profiles.</div>
+        <div id="review" hidden>
+          <div class="review-header">
+            <strong id="selectedCount">0 selected</strong>
+            <div><button id="selectAll" type="button">All</button><button id="selectNone" type="button">None</button></div>
+          </div>
+          <div id="profileList" class="profile-list" aria-label="Profiles found by the scan"></div>
+        </div>
+        <button id="startButton" class="primary" type="submit" disabled>Unfollow selected profiles</button>
+        <button id="stopButton" class="secondary" type="button" hidden>Stop</button>
+      </form>
+
+      <div class="progress" id="progress" role="status" aria-live="polite"></div>
+      <p class="footnote">This review tab is linked to the X Following tab you opened it from. Keep both tabs open while it runs.</p>
+    </main>
+    <script src="review.js"></script>
+  </body>
+</html>
