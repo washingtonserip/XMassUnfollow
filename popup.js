@@ -87,12 +87,13 @@ function renderProfiles(scan) {
 function render(result) {
   const { status, scan } = result;
   const historyReady = result.capabilities?.unfollowHistory === 1;
+  const bioReaderReady = result.capabilities?.bioReadVersion === 2;
   currentScan = scan;
   const running = ["scanning", "unfollowing", "enriching"].includes(status.phase);
   for (const id of XMassSettings.fields) $(id).disabled = running;
   updateBioFields(running);
   $("scanButton").hidden = running;
-  $("scanButton").disabled = running || tabId === null;
+  $("scanButton").disabled = running || tabId === null || !bioReaderReady;
   $("stopButton").hidden = !running;
   $("stopButton").textContent = status.phase === "unfollowing" ? "Stop unfollow" : status.phase === "enriching" ? "Stop loading" : "Stop scan";
   $("scanStatus").textContent = status.message;
@@ -107,7 +108,7 @@ function render(result) {
     const selected = scan.profiles.filter((profile) => profile.selected).length;
     $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
     $("startButton").hidden = scan.profiles.length === 0;
-    $("startButton").disabled = selected === 0 || !historyReady;
+    $("startButton").disabled = selected === 0 || !historyReady || !bioReaderReady;
     $("confirmText").textContent = `Unfollow ${selected} selected profile${selected === 1 ? "" : "s"}? Keep the X tab active while it runs.`;
   } else {
     renderedVersion = -1;
@@ -129,7 +130,8 @@ function render(result) {
   } else {
     $("scanResult").textContent = "";
   }
-  if (!historyReady) $("scanResult").textContent = "Refresh the X tab, then scan again before unfollowing.";
+  if (!bioReaderReady) $("scanResult").textContent = "Refresh the X tab to load the updated bio reader.";
+  else if (!historyReady) $("scanResult").textContent = "Refresh the X tab, then scan again before unfollowing.";
 }
 
 async function send(type, payload = {}) {
@@ -259,6 +261,7 @@ $("confirmUnfollowButton").addEventListener("click", async () => {
       throw new Error("Return to the X Following tab and reopen the popup before unfollowing.");
     }
     const linked = await send("GET_STATUS", { settings });
+    if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
     const result = await send("START", { settings });
     if (result.error) throw new Error(result.error);

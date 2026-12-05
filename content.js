@@ -1,6 +1,7 @@
 (() => {
   const cellSelector = '[data-testid="UserCell"]';
   const handlePattern = /^\/[A-Za-z0-9_]{1,15}\/?$/;
+  const bioReadVersion = 2;
   let job = null;
   let cacheBusy = false;
   let scan = null;
@@ -29,8 +30,17 @@
     const anchor = profileAnchorFromCell(cell);
     if (!anchor) return null;
     const handle = new URL(anchor.href).pathname.split("/")[1];
+    const lines = (cell.innerText || "").split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const handleLabel = `@${handle}`.toLowerCase();
+    const isInterfaceLabel = (line) => /^(following|follow|follows you|verified|subscribe)$/i.test(line) || /^followed by\b/i.test(line);
+    const handleIndex = lines.findIndex((line) => {
+      const lower = line.toLowerCase();
+      return lower.startsWith(handleLabel) && (lower.length === handleLabel.length || !/[a-z0-9_]/i.test(lower[handleLabel.length]));
+    });
+    const visibleName = handleIndex > 0 ? lines.slice(0, handleIndex).filter((line) => !isInterfaceLabel(line)).at(-1) : "";
+    const visibleBio = handleIndex >= 0 ? lines.slice(handleIndex + 1).filter((line) => !isInterfaceLabel(line)).join(" ") : "";
     const nameBlock = cell.querySelector('[data-testid="User-Name"]');
-    const name = (nameBlock?.innerText || anchor.innerText || handle).split("\n")[0].trim();
+    const name = visibleName || (nameBlock?.innerText || anchor.innerText || handle).split("\n")[0].trim();
     const avatar = cell.querySelector('[data-testid^="UserAvatar-Container"] img, img[src*="/profile_images/"]');
     let avatarUrl = "";
     if (avatar?.src) {
@@ -42,15 +52,16 @@
       } catch { /* Keep the text avatar if X supplies an invalid image URL. */ }
     }
     const explicitBio = cell.querySelector('[data-testid="UserDescription"], [data-testid="UserBio"]');
-    const bioNode = explicitBio || [...cell.querySelectorAll('[dir="auto"]')].find((node) => {
+    const explicitBioText = (explicitBio?.innerText || explicitBio?.textContent || "").replace(/\s+/g, " ").trim();
+    const bioNode = [...cell.querySelectorAll('[dir="auto"]')].find((node) => {
       if (nameBlock?.contains(node) || node.closest('button, [role="button"]')) return false;
       const value = (node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
-      return value && value !== name && value !== handle && value !== `@${handle}` && value !== "Follows you";
+      return value && value !== name && value !== handle && value !== `@${handle}` && !isInterfaceLabel(value);
     });
-    const bio = (bioNode?.innerText || bioNode?.textContent || "").replace(/\s+/g, " ").trim();
+    const bio = explicitBioText || visibleBio || (bioNode?.innerText || bioNode?.textContent || "").replace(/\s+/g, " ").trim();
     const verified = Boolean(cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"]'));
     const followsYou = [...cell.querySelectorAll("span")].some((s) => s.textContent.trim() === "Follows you");
-    return { handle, name, bio, bioChecked: Boolean(explicitBio || bio), avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
+    return { handle, name, bio, bioChecked: Boolean(bio), avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
   }
 
   async function readHoverBio(profile, run) {
@@ -196,7 +207,7 @@
   function cacheRecord(profile) {
     return {
       handle: profile.handle, name: profile.name || profile.handle,
-      bio: profile.bio || "", bioChecked: Boolean(profile.bioChecked || profile.bio), avatarUrl: profile.avatarUrl || "",
+      bio: profile.bio || "", bioChecked: Boolean(profile.bioChecked || profile.bio), bioReadVersion, avatarUrl: profile.avatarUrl || "",
       followersCount: profile.followersCount ?? null, followingCount: profile.followingCount ?? null,
       followersLabel: profile.followersLabel || "", followingLabel: profile.followingLabel || "",
       detailsChecked: Boolean(profile.detailsChecked ?? (profile.followersCount != null && profile.followingCount != null))
@@ -231,7 +242,9 @@
     for (const item of Array.isArray(saved[key]) ? saved[key] : []) {
       const handle = typeof item === "string" ? item : item?.handle;
       if (typeof handle !== "string" || !/^[A-Za-z0-9_]{1,15}$/.test(handle)) continue;
-      entries.set(handle.toLowerCase(), cacheRecord(typeof item === "string" ? { handle } : item));
+      const oldEmptyBio = typeof item !== "string" && !item.bio && (item.bioReadVersion || 0) < bioReadVersion;
+      entries.set(handle.toLowerCase(), cacheRecord(typeof item === "string" ? { handle } :
+        { ...item, bioChecked: oldEmptyBio ? false : item.bioChecked }));
     }
     return entries;
   }
@@ -257,7 +270,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1 } };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion } };
   }
 
   function validSettings(settings) {
@@ -354,6 +367,12 @@
               profile.bio = bio;
               profile.bioChecked = true;
             }
+          }
+          const refreshedCard = profileFromCell(entry.cell);
+          if (refreshedCard?.bio) {
+            profile.name = refreshedCard.name;
+            profile.bio = refreshedCard.bio;
+            profile.bioChecked = true;
           }
           if (!saved || needsRequiredCounts(profile, run.settings)) {
             status.message = `Reading profile details for @${profile.handle}…`;
