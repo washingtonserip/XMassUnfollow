@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X Mass Unfollow</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="title-row"><span class="mark" aria-hidden="true">↘</span><h1>X Mass Unfollow</h1></div>
+        <button id="openFullButton" class="full-link" type="button">Open full review <span aria-hidden="true">↗</span></button>
+      </header>
+
+      <section class="status" aria-live="polite">
+        <p id="scanStatus">Checking the current tab…</p>
+        <strong id="scanResult"></strong>
+      </section>
+      <p class="source-note">Keep the X Following tab active while scanning and unfollowing.</p>
+
+      <section id="review" class="review" aria-label="Profiles to review" hidden>
+        <div class="review-heading">
+          <h2>Profiles to review</h2>
+          <div><button id="selectAll" type="button">All</button><button id="selectNone" type="button">None</button></div>
+        </div>
+        <p id="selectedCount" class="selected-count"></p>
+        <div id="profileList" class="profile-list"></div>
+      </section>
+
+      <form id="settingsForm">
+        <div class="scan-setup">
+          <label for="scanLimit">Scan up to <input id="scanLimit" type="number" min="1" max="500" value="20" required /> profiles</label>
+          <label for="delay">Pause <input id="delay" type="number" min="2" max="60" value="3" required /> seconds</label>
+        </div>
+
+        <h2>Filters</h2>
+        <details class="filter-group" id="identityGroup" open>
+          <summary>Name &amp; handle <span class="filter-badge" id="identityBadge" hidden></span></summary>
+          <div class="filter-content">
+            <label for="include">Contains <input id="include" type="text" maxlength="100" placeholder="Name or @handle" autocomplete="off" /></label>
+            <label for="exclude">Exclude <input id="exclude" type="text" maxlength="100" placeholder="Name or @handle" autocomplete="off" /></label>
+          </div>
+        </details>
+        <details class="filter-group" id="bioGroup">
+          <summary>Bio <span class="filter-badge" id="bioBadge" hidden></span></summary>
+          <div class="filter-content">
+            <label for="bioMode">Bio status
+              <select id="bioMode"><option value="any">Any</option><option value="has">Has a bio</option><option value="none">No bio</option></select>
+            </label>
+            <label for="bioInclude">Contains <input id="bioInclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" /></label>
+            <label for="bioExclude">Exclude <input id="bioExclude" type="text" maxlength="100" placeholder="Optional" autocomplete="off" /></label>
+          </div>
+        </details>
+        <details class="filter-group" id="audienceGroup">
+          <summary>Followers &amp; following <span class="filter-badge" id="audienceBadge" hidden></span></summary>
+          <div class="filter-content">
+            <p class="range-title">Followers</p>
+            <div class="range-row"><label for="followersMin">At least <input id="followersMin" type="number" min="0" step="1" placeholder="Any" /></label><label for="followersMax">At most <input id="followersMax" type="number" min="0" step="1" placeholder="Any" /></label></div>
+            <p class="range-title">Following</p>
+            <div class="range-row"><label for="followingMin">At least <input id="followingMin" type="number" min="0" step="1" placeholder="Any" /></label><label for="followingMax">At most <input id="followingMax" type="number" min="0" step="1" placeholder="Any" /></label></div>
+          </div>
+        </details>
+        <details class="filter-group" id="keepGroup">
+          <summary>Accounts to keep <span class="filter-badge" id="keepBadge" hidden></span></summary>
+          <div class="filter-content keep-options">
+            <label><input id="skipVerified" type="checkbox" /> Verified accounts</label>
+            <label><input id="skipFollowers" type="checkbox" /> Accounts that follow you</label>
+          </div>
+        </details>
+      </form>
+
+      <div class="action-bar">
+        <p id="notice" role="alert" hidden></p>
+        <button id="scanButton" class="primary" type="button" disabled>Scan Following page</button>
+        <button id="startButton" class="primary" type="button" hidden>Unfollow selected</button>
+        <div id="confirmPanel" class="confirm-panel" hidden>
+          <p id="confirmText"></p>
+          <div><button id="cancelUnfollowButton" type="button">Cancel</button><button id="confirmUnfollowButton" type="button">Confirm unfollow</button></div>
+        </div>
+        <button id="stopButton" class="secondary" type="button" hidden>Stop scan</button>
+      </div>
+    </main>
+    <script src="settings.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

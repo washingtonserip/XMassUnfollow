@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "X Mass Unfollow",
-  "version": "1.2.1",
+  "version": "1.4.0",
   "description": "Unfollow profiles from an X Following page with filters and a custom limit.",
   "permissions": ["storage", "activeTab"],
   "action": {
-    "default_title": "Open X Mass Unfollow"
+    "default_title": "X Mass Unfollow",
+    "default_popup": "popup.html"
   },
   "background": {
     "service_worker": "background.js"

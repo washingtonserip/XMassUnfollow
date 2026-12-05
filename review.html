@@ -20,6 +20,7 @@
       <nav class="view-tabs" aria-label="Extension sections" role="tablist">
         <button id="scanTab" type="button" role="tab" aria-controls="scanPanel" aria-selected="true" tabindex="0">Scan &amp; review</button>
         <button id="cacheTab" type="button" role="tab" aria-controls="cachePanel" aria-selected="false" tabindex="-1">Cache</button>
+        <button id="historyTab" type="button" role="tab" aria-controls="historyPanel" aria-selected="false" tabindex="-1">History</button>
         <button id="debugTab" type="button" role="tab" aria-controls="debugPanel" aria-selected="false" tabindex="-1">Debug</button>
       </nav>
       <div id="pageNotice" class="notice" role="status"></div>
@@ -143,6 +144,25 @@
         <p id="cacheListNote" class="cache-note"></p>
       </section>
 
+      <section id="historyPanel" class="view-panel history-panel" role="tabpanel" aria-labelledby="historyTab" hidden>
+        <div class="history-heading">
+          <div>
+            <h2>Unfollow history</h2>
+            <p id="historySummary">Confirmed unfollows saved on this device.</p>
+          </div>
+          <div class="history-actions">
+            <button id="refreshHistoryButton" type="button">Refresh</button>
+            <button id="clearHistoryButton" class="secondary" type="button" disabled>Clear history</button>
+          </div>
+        </div>
+        <label class="text-field" for="historySearch">Find a profile or source account
+          <input id="historySearch" type="search" placeholder="Search names and @handles" autocomplete="off" />
+        </label>
+        <div id="historyList" class="history-list" aria-live="polite"></div>
+        <div class="history-more"><span id="historyListNote"></span><button id="showMoreHistoryButton" type="button" hidden>Show more</button></div>
+        <p class="cache-note">History is saved after each confirmed unfollow. Actions made with an older page script cannot be recovered.</p>
+      </section>
+
       <section id="debugPanel" class="view-panel debug-panel" role="tabpanel" aria-labelledby="debugTab" hidden>
         <div class="debug-heading">
           <div>
@@ -165,6 +185,7 @@
         <p class="cache-note">The newest 200 entries are kept across extension restarts. Repeated issues are grouped.</p>
       </section>
     </main>
+    <script src="settings.js"></script>
     <script src="review.js"></script>
   </body>
 </html>

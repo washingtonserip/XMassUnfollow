@@ -4,7 +4,7 @@
   let job = null;
   let cacheBusy = false;
   let scan = null;
-  let status = { phase: "idle", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scan the page to review profiles." };
+  let status = { phase: "idle", unfollowed: 0, historyFailures: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scan the page to review profiles." };
 
   function logIssue(level, message, context = location.pathname, stack = "") {
     try {
@@ -257,7 +257,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings) };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1 } };
   }
 
   function validSettings(settings) {
@@ -493,6 +493,25 @@
           if (await unfollow(profile, run)) {
             status.unfollowed++;
             update(`Unfollowed @${profile.handle}.`);
+            let historyError = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                const saved = await chrome.runtime.sendMessage({ type: "RECORD_UNFOLLOW",
+                  id: `${run.id}:${key}`, owner: run.path.split("/")[1], handle: profile.handle,
+                  name: scannedProfile.name || profile.name,
+                  avatarUrl: scannedProfile.avatarUrl || profile.avatarUrl });
+                if (!saved?.ok) throw new Error(saved?.error || "No confirmation from the history store.");
+                historyError = null;
+                break;
+              } catch (error) {
+                historyError = error;
+                if (attempt < 2) await sleep(200);
+              }
+            }
+            if (historyError) {
+              status.historyFailures++;
+              logIssue("warning", `Unfollowed @${profile.handle}, but history could not be saved: ${historyError.message}`, `@${profile.handle}`);
+            }
             if (status.unfollowed < run.selected.size) {
               for (let i = 0; i < run.settings.delay * 10 && !run.stopped; i++) await sleep(100);
             }
@@ -505,7 +524,8 @@
         if (emptyScrolls >= 5) break;
         update("Scanning more profiles…");
       }
-      update(run.stopped ? "Stopped." : status.unfollowed >= run.selected.size ? "Selected profiles unfollowed." : "Finished searching for selected profiles.");
+      update((run.stopped ? "Stopped." : status.unfollowed >= run.selected.size ? "Selected profiles unfollowed." : "Finished searching for selected profiles.") +
+        (status.historyFailures ? ` ${status.historyFailures} history ${status.historyFailures === 1 ? "entry" : "entries"} could not be saved; check Debug.` : ""));
       if (!run.stopped && status.unfollowed < run.selected.size) {
         logIssue("warning", `Found ${status.unfollowed} of ${run.selected.size} selected profiles to unfollow.`, run.path);
       }
@@ -527,7 +547,7 @@
       const settings = message.settings;
       if (!validSettings(settings)) { reply({ error: "Invalid scan limit or pause." }); return; }
       scan = { path: location.pathname, key: filterKey(settings), profiles: new Map(), selected: new Set(), complete: false, version: 1 };
-      status = { phase: "scanning", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scanning…" };
+      status = { phase: "scanning", unfollowed: 0, historyFailures: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scanning…" };
       job = { type: "scan", stopped: false, settings, path: location.pathname };
       reply(response(settings));
       void scanPage(job);
@@ -552,8 +572,8 @@
         reply({ error: "Complete a scan with the current scan limit and filters first." }); return;
       }
       if (!scan.selected.size) { reply({ error: "Select at least one profile." }); return; }
-      job = { type: "unfollow", stopped: false, settings, path: location.pathname, selected: new Set(scan.selected) };
-      status = { phase: "unfollowing", unfollowed: 0, scanned: status.scanned, reused: status.reused, unavailableCounts: status.unavailableCounts, unavailableBios: status.unavailableBios, target: scan.selected.size, message: "Starting selected profiles…" };
+      job = { type: "unfollow", id: crypto.randomUUID(), stopped: false, settings, path: location.pathname, selected: new Set(scan.selected) };
+      status = { phase: "unfollowing", unfollowed: 0, historyFailures: 0, scanned: status.scanned, reused: status.reused, unavailableCounts: status.unavailableCounts, unavailableBios: status.unavailableBios, target: scan.selected.size, message: "Starting selected profiles…" };
       reply(response(settings));
       void runJob(job);
     } else if (message.type === "GET_CACHE") {

@@ -11,14 +11,15 @@ A small Chrome extension for unfollowing profiles from the X Following page. It 
 ## Use
 
 1. Open `https://x.com/YOUR_HANDLE/following` and let the list load. Refresh the tab if it was already open when you installed the extension.
-2. Click the extension button while the X Following tab is active. It opens a separate review tab linked to that X tab.
-3. Set how many profiles to scan (1–500) and the pause between unfollow actions.
-4. Open the filter groups you need: name and handle, bio, follower and following counts, or accounts to keep. Group headers show how many filters are active.
-5. Choose **Scan Following page**. The extension checks up to your scan limit of profiles on the linked X tab and collects matches without unfollowing anyone. Repeat scans reuse saved details for profiles already checked for that Following account.
-6. Review each profile’s picture, name, handle, and bio. Uncheck profiles you want to keep, or use **All** and **None**.
-7. Choose **Unfollow selected profiles** and confirm the prompt. Keep both tabs open while it runs. Use **View X tab** to return to the source tab.
+2. Click the extension button while the X Following tab is active. A compact popup opens with scan controls and filters.
+3. Set how many profiles to scan (1–500), the pause between unfollow actions, and any filters you need: name and handle, bio, follower and following counts, or accounts to keep. The popup and full review page share the same settings; changes in either place appear in the other.
+4. Choose **Scan Following page** in the popup. The extension checks up to your scan limit of profiles on the X tab and collects matches without unfollowing anyone. Repeat scans reuse saved details for profiles already checked for that Following account.
+5. Review the matches in the popup. Uncheck profiles you want to keep, or use **All** and **None**. Choose **Unfollow selected** and confirm in the popup. Keep the X Following tab active while it runs; closing the popup does not stop the run.
+6. Choose **Open full review** if you want the larger profile list, cache, or debug log. Starting an unfollow from the full review page activates the linked X tab first. Use **View X tab** to return to it at any time.
 
 The **Cache** tab shows each scanned profile’s picture, name, handle, bio, and displayed follower and following counts. Search by name, handle, or bio; remove individual profiles to fetch their details again on a future scan; or clear the account’s cache to start over. For profiles cached by an older version of the extension, choose **Load missing details** to fetch their information. Scan the Following page again to check bios that could not be loaded from profile pages. You can stop that process and resume it later.
+
+The **History** tab lists confirmed unfollows with the profile, source Following account, and time. The newest 5,000 records are saved locally. Reload both the extension and the X Following tab after updating: the popup blocks unfollowing when the page still has an older script that cannot record history. Actions made before recording was active cannot be reconstructed from the scan cache.
 
 The **Debug** tab keeps a local list of errors and warnings from scans, cache loading, unfollowing, and the review tab. Entries include a timestamp and context; repeated issues are grouped. The newest 200 entries remain after closing or restarting the extension until you choose **Clear log**. The tab is available even when the linked X tab is closed.
 

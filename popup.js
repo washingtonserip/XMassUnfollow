@@ -1,0 +1,302 @@
+const $ = (id) => document.getElementById(id);
+const followingUrl = /^https:\/\/(www\.)?x\.com\/[A-Za-z0-9_]{1,15}\/following\/?(?:[?#]|$)/i;
+let tabId = null;
+let polling = null;
+let renderedVersion = -1;
+let confirmationOpen = false;
+let currentScan = null;
+
+function showNotice(message) {
+  $("notice").textContent = message;
+  $("notice").hidden = !message;
+}
+
+function updateBioFields(running = false) {
+  const noBio = $("bioMode").value === "none";
+  for (const id of ["bioInclude", "bioExclude"]) {
+    if (noBio) $(id).value = "";
+    $(id).disabled = running || noBio;
+  }
+}
+
+function updateBadges() {
+  const settings = XMassSettings.readForm();
+  const badges = [
+    ["identityBadge", Number(Boolean(settings.include)) + Number(Boolean(settings.exclude))],
+    ["bioBadge", Number(settings.bioMode !== "any") + Number(Boolean(settings.bioInclude)) + Number(Boolean(settings.bioExclude))],
+    ["audienceBadge", [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax].filter((value) => value !== null).length],
+    ["keepBadge", Number(settings.skipVerified) + Number(settings.skipFollowers)]
+  ];
+  for (const [id, count] of badges) {
+    $(id).hidden = count === 0;
+    $(id).textContent = `${count} active`;
+  }
+}
+
+function safeAvatarUrl(value) {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (url.hostname === "twimg.com" || url.hostname.endsWith(".twimg.com"));
+  } catch { return false; }
+}
+
+function renderProfiles(scan) {
+  if (renderedVersion === scan.version) return;
+  renderedVersion = scan.version;
+  const list = $("profileList");
+  const scrollTop = list.scrollTop;
+  list.replaceChildren();
+  for (const profile of scan.profiles) {
+    const row = document.createElement("label");
+    row.className = "profile-row";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = profile.selected;
+    checkbox.dataset.handle = profile.handle;
+    const avatar = document.createElement("span");
+    avatar.className = "profile-avatar";
+    const fallback = document.createElement("span");
+    fallback.className = "avatar-fallback";
+    fallback.textContent = (profile.name || profile.handle).charAt(0).toLocaleUpperCase();
+    avatar.append(fallback);
+    if (safeAvatarUrl(profile.avatarUrl)) {
+      const image = document.createElement("img");
+      image.src = profile.avatarUrl;
+      image.alt = "";
+      image.loading = "lazy";
+      image.addEventListener("error", () => image.remove(), { once: true });
+      avatar.append(image);
+    }
+    const copy = document.createElement("span");
+    copy.className = "profile-copy";
+    const name = document.createElement("strong");
+    name.textContent = profile.name || profile.handle;
+    const handle = document.createElement("small");
+    handle.textContent = `@${profile.handle}`;
+    const bio = document.createElement("span");
+    bio.className = "profile-bio";
+    bio.textContent = profile.bio || (profile.bioChecked ? "No bio shown" : "Bio not loaded");
+    copy.append(name, handle, bio);
+    row.append(checkbox, avatar, copy);
+    list.append(row);
+  }
+  list.scrollTop = scrollTop;
+}
+
+function render(result) {
+  const { status, scan } = result;
+  const historyReady = result.capabilities?.unfollowHistory === 1;
+  currentScan = scan;
+  const running = ["scanning", "unfollowing", "enriching"].includes(status.phase);
+  for (const id of XMassSettings.fields) $(id).disabled = running;
+  updateBioFields(running);
+  $("scanButton").hidden = running;
+  $("scanButton").disabled = running || tabId === null;
+  $("stopButton").hidden = !running;
+  $("stopButton").textContent = status.phase === "unfollowing" ? "Stop unfollow" : status.phase === "enriching" ? "Stop loading" : "Stop scan";
+  $("scanStatus").textContent = status.message;
+  const ready = scan.valid && scan.complete && status.phase === "ready";
+  if (ready && renderedVersion === -1) {
+    for (const id of ["identityGroup", "bioGroup", "audienceGroup", "keepGroup"]) $(id).open = false;
+    document.querySelector("main").scrollTop = 0;
+  }
+  $("review").hidden = !ready || scan.profiles.length === 0;
+  if (ready) {
+    renderProfiles(scan);
+    const selected = scan.profiles.filter((profile) => profile.selected).length;
+    $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
+    $("startButton").hidden = scan.profiles.length === 0;
+    $("startButton").disabled = selected === 0 || !historyReady;
+    $("confirmText").textContent = `Unfollow ${selected} selected profile${selected === 1 ? "" : "s"}? Keep the X tab active while it runs.`;
+  } else {
+    renderedVersion = -1;
+    confirmationOpen = false;
+    $("startButton").hidden = true;
+  }
+  $("confirmPanel").hidden = !confirmationOpen || !ready;
+  $("scanButton").textContent = ready ? "Scan again" : "Scan Following page";
+  $("scanButton").classList.toggle("secondary-action", ready);
+  if (status.phase === "unfollowing" || status.phase === "done") {
+    $("scanResult").textContent = `Unfollowed ${status.unfollowed} of ${status.target} selected profiles`;
+  } else if (status.phase === "scanning") {
+    $("scanResult").textContent = `${scan.profiles.length} matching profiles found so far`;
+  } else if (ready) {
+    const selected = scan.profiles.filter((profile) => profile.selected).length;
+    $("scanResult").textContent = `${scan.profiles.length} matches · ${selected} selected`;
+  } else if (status.phase === "ready") {
+    $("scanResult").textContent = "Settings changed. Scan again to update the results.";
+  } else {
+    $("scanResult").textContent = "";
+  }
+  if (!historyReady) $("scanResult").textContent = "Refresh the X tab, then scan again before unfollowing.";
+}
+
+async function send(type, payload = {}) {
+  return chrome.tabs.sendMessage(tabId, { type, ...payload });
+}
+
+async function refresh() {
+  if (tabId === null) return;
+  try {
+    render(await send("GET_STATUS", { settings: XMassSettings.readForm() }));
+  } catch {
+    $("scanStatus").textContent = "Cannot connect to the X tab. Refresh that tab and try again.";
+    $("scanResult").textContent = "";
+    $("scanButton").disabled = true;
+    $("startButton").hidden = true;
+    $("review").hidden = true;
+    $("confirmPanel").hidden = true;
+    $("stopButton").hidden = true;
+  }
+}
+
+async function init() {
+  const saved = await chrome.storage.local.get("settings");
+  XMassSettings.applyForm(saved.settings);
+  updateBioFields();
+  updateBadges();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id && followingUrl.test(tab.url || "")) {
+    tabId = tab.id;
+    await refresh();
+    polling = setInterval(refresh, 1000);
+  } else {
+    $("scanStatus").textContent = "Open an X Following page to scan profiles.";
+    $("scanButton").disabled = true;
+  }
+}
+
+$("settingsForm").addEventListener("input", async () => {
+  updateBioFields();
+  updateBadges();
+  if (!$("settingsForm").checkValidity()) return;
+  try {
+    await chrome.storage.local.set({ settings: XMassSettings.readForm() });
+    showNotice("");
+    await refresh();
+  } catch (error) {
+    showNotice(`Could not save settings: ${error.message}`);
+  }
+});
+
+$("settingsForm").addEventListener("invalid", (event) => {
+  const group = event.target.closest("details");
+  if (group) group.open = true;
+}, true);
+
+$("scanButton").addEventListener("click", async () => {
+  confirmationOpen = false;
+  $("confirmPanel").hidden = true;
+  if (!$("settingsForm").reportValidity()) return;
+  const settings = XMassSettings.readForm();
+  const rangeError = XMassSettings.countRangeError(settings);
+  if (rangeError) {
+    $("audienceGroup").open = true;
+    showNotice(rangeError);
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ settings });
+    const result = await send("SCAN", { settings });
+    if (result.error) throw new Error(result.error);
+    showNotice("");
+    render(result);
+  } catch (error) {
+    showNotice(error.message);
+  }
+});
+
+$("profileList").addEventListener("change", async (event) => {
+  const checkbox = event.target;
+  if (checkbox.type !== "checkbox") return;
+  confirmationOpen = false;
+  try {
+    const result = await send("SELECT", { settings: XMassSettings.readForm(), handle: checkbox.dataset.handle, selected: checkbox.checked });
+    if (result.error) throw new Error(result.error);
+    showNotice("");
+    render(result);
+  } catch (error) {
+    showNotice(error.message);
+    await refresh();
+  }
+});
+
+for (const [id, mode] of [["selectAll", "all"], ["selectNone", "none"]]) {
+  $(id).addEventListener("click", async () => {
+    confirmationOpen = false;
+    try {
+      const result = await send("SELECT", { settings: XMassSettings.readForm(), mode });
+      if (result.error) throw new Error(result.error);
+      showNotice("");
+      render(result);
+    } catch (error) {
+      showNotice(error.message);
+      await refresh();
+    }
+  });
+}
+
+$("startButton").addEventListener("click", () => {
+  if (!currentScan?.valid || !currentScan.complete || $("startButton").disabled || !currentScan.profiles.some((profile) => profile.selected)) return;
+  confirmationOpen = true;
+  $("confirmPanel").hidden = false;
+  $("confirmUnfollowButton").focus();
+});
+
+$("cancelUnfollowButton").addEventListener("click", () => {
+  confirmationOpen = false;
+  $("confirmPanel").hidden = true;
+  $("startButton").focus();
+});
+
+$("confirmUnfollowButton").addEventListener("click", async () => {
+  const settings = XMassSettings.readForm();
+  if (!currentScan?.valid || !currentScan.complete || !currentScan.profiles.some((profile) => profile.selected)) return;
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (activeTab?.id !== tabId || !followingUrl.test(activeTab.url || "")) {
+      throw new Error("Return to the X Following tab and reopen the popup before unfollowing.");
+    }
+    const linked = await send("GET_STATUS", { settings });
+    if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
+    const result = await send("START", { settings });
+    if (result.error) throw new Error(result.error);
+    confirmationOpen = false;
+    showNotice("");
+    render(result);
+  } catch (error) {
+    showNotice(error.message);
+  }
+});
+
+$("stopButton").addEventListener("click", async () => {
+  try {
+    render(await send("STOP", { settings: XMassSettings.readForm() }));
+  } catch (error) {
+    showNotice(error.message);
+  }
+});
+
+$("openFullButton").addEventListener("click", async () => {
+  const url = new URL(chrome.runtime.getURL("review.html"));
+  if (tabId !== null) url.searchParams.set("tabId", String(tabId));
+  try {
+    await chrome.tabs.create({ url: url.href });
+    window.close();
+  } catch (error) {
+    showNotice(`Could not open full review: ${error.message}`);
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.settings) return;
+  if (JSON.stringify(XMassSettings.readForm()) === JSON.stringify(changes.settings.newValue)) return;
+  XMassSettings.applyForm(changes.settings.newValue);
+  updateBioFields($("scanLimit").disabled);
+  updateBadges();
+  void refresh();
+});
+
+window.addEventListener("unload", () => clearInterval(polling));
+init().catch((error) => showNotice(error.message));
