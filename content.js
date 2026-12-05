@@ -4,7 +4,7 @@
   let job = null;
   let cacheBusy = false;
   let scan = null;
-  let status = { phase: "idle", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, target: 0, message: "Scan the page to review profiles." };
+  let status = { phase: "idle", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scan the page to review profiles." };
 
   function logIssue(level, message, context = location.pathname, stack = "") {
     try {
@@ -50,7 +50,49 @@
     const bio = (bioNode?.innerText || bioNode?.textContent || "").replace(/\s+/g, " ").trim();
     const verified = Boolean(cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"]'));
     const followsYou = [...cell.querySelectorAll("span")].some((s) => s.textContent.trim() === "Follows you");
-    return { handle, name, bio, avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
+    return { handle, name, bio, bioChecked: Boolean(explicitBio || bio), avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
+  }
+
+  async function readHoverBio(profile, run) {
+    const anchors = [...profile.cell.querySelectorAll('a[href^="/"]')].filter((anchor) => {
+      try { return new URL(anchor.href).pathname.toLowerCase() === `/${profile.handle.toLowerCase()}`; }
+      catch { return false; }
+    });
+    const anchor = anchors.find((item) => item.closest('[data-testid="User-Name"]')) || anchors[0];
+    if (!anchor) return null;
+    const hoverCards = () => [...document.querySelectorAll('[data-testid*="HoverCard"]')];
+    const cardForProfile = () => hoverCards().find((card) =>
+      [...card.querySelectorAll('a[href^="/"]')].some((link) => {
+        try { return new URL(link.href).pathname.toLowerCase() === `/${profile.handle.toLowerCase()}`; }
+        catch { return false; }
+      }));
+    try {
+      anchor.scrollIntoView({ block: "nearest", behavior: "instant" });
+      if (typeof PointerEvent === "function") {
+        anchor.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse", relatedTarget: document.body }));
+      }
+      anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+      let cardSeenAt = 0;
+      for (let i = 0; i < 24; i++) {
+        if (run.stopped || location.pathname !== run.path) return null;
+        const card = cardForProfile();
+        if (card) {
+          const bio = card.querySelector('[data-testid="UserDescription"], [data-testid="UserBio"]');
+          const text = (bio?.innerText || bio?.textContent || "").replace(/\s+/g, " ").trim();
+          if (text) return text;
+          if (!cardSeenAt) cardSeenAt = Date.now();
+          if (Date.now() - cardSeenAt >= 900) return "";
+        }
+        await sleep(100);
+      }
+      logIssue("warning", "Could not load profile hover card; bio remains unknown.", `@${profile.handle}`);
+      return null;
+    } finally {
+      anchor.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+      if (typeof PointerEvent === "function") {
+        anchor.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse", relatedTarget: document.body }));
+      }
+    }
   }
 
   function parseDisplayedCount(label) {
@@ -124,7 +166,8 @@
     if (settings.exclude && haystack.includes(settings.exclude.toLocaleLowerCase())) return false;
     const bio = profile.bio.toLocaleLowerCase();
     if (settings.bioMode === "has" && !bio) return false;
-    if (settings.bioMode === "none" && bio) return false;
+    if (settings.bioMode === "none" && (!profile.bioChecked || bio)) return false;
+    if ((settings.bioInclude || settings.bioExclude) && !profile.bioChecked) return false;
     if (settings.bioInclude && !bio.includes(settings.bioInclude.toLocaleLowerCase())) return false;
     if (settings.bioExclude && bio.includes(settings.bioExclude.toLocaleLowerCase())) return false;
     if (settings.followersMin != null && (profile.followersCount == null || profile.followersCount < settings.followersMin)) return false;
@@ -153,7 +196,7 @@
   function cacheRecord(profile) {
     return {
       handle: profile.handle, name: profile.name || profile.handle,
-      bio: profile.bio || "", avatarUrl: profile.avatarUrl || "",
+      bio: profile.bio || "", bioChecked: Boolean(profile.bioChecked || profile.bio), avatarUrl: profile.avatarUrl || "",
       followersCount: profile.followersCount ?? null, followingCount: profile.followingCount ?? null,
       followersLabel: profile.followersLabel || "", followingLabel: profile.followingLabel || "",
       detailsChecked: Boolean(profile.detailsChecked ?? (profile.followersCount != null && profile.followingCount != null))
@@ -166,6 +209,7 @@
       ...profile,
       name: profile.name || saved.name,
       bio: profile.bio || saved.bio,
+      bioChecked: Boolean(profile.bioChecked || saved.bioChecked || profile.bio || saved.bio),
       avatarUrl: profile.avatarUrl || saved.avatarUrl,
       followersCount: saved.followersCount,
       followingCount: saved.followingCount,
@@ -193,7 +237,7 @@
   }
 
   function needsEnrichment(entry) {
-    return !entry.detailsChecked;
+    return !entry.detailsChecked || !entry.bioChecked;
   }
 
   function cacheResponse(entries) {
@@ -303,11 +347,20 @@
           const profile = mergeCachedProfile(cardProfile, saved);
           if (saved) status.reused++;
           else status.scanned++;
+          if (!profile.bioChecked) {
+            status.message = `Reading bio for @${profile.handle}…`;
+            const bio = await readHoverBio(profile, run);
+            if (bio !== null) {
+              profile.bio = bio;
+              profile.bioChecked = true;
+            }
+          }
           if (!saved || needsRequiredCounts(profile, run.settings)) {
             status.message = `Reading profile details for @${profile.handle}…`;
             const details = await readProfileDetails(profile.handle);
             if (details) Object.assign(profile, {
               name: profile.name || details.name, bio: profile.bio || details.bio,
+              bioChecked: Boolean(profile.bioChecked || details.bio),
               avatarUrl: profile.avatarUrl || details.avatarUrl,
               followersCount: details.followersCount ?? profile.followersCount,
               followingCount: details.followingCount ?? profile.followingCount,
@@ -322,6 +375,7 @@
           const missingFollowers = (run.settings.followersMin != null || run.settings.followersMax != null) && profile.followersCount == null;
           const missingFollowing = (run.settings.followingMin != null || run.settings.followingMax != null) && profile.followingCount == null;
           if (missingFollowers || missingFollowing) status.unavailableCounts++;
+          if (!profile.bioChecked) status.unavailableBios++;
           const record = cacheRecord(profile);
           if (!saved || JSON.stringify(saved) !== JSON.stringify(record)) {
             cached.set(key, record);
@@ -329,7 +383,7 @@
           }
           if (!missingFollowers && !missingFollowing && matches(profile, run.settings)) {
             scan.profiles.set(key, {
-              handle: profile.handle, name: profile.name, bio: profile.bio, avatarUrl: profile.avatarUrl,
+              handle: profile.handle, name: profile.name, bio: profile.bio, bioChecked: profile.bioChecked, avatarUrl: profile.avatarUrl,
               verified: profile.verified, followsYou: profile.followsYou,
               followersCount: profile.followersCount, followingCount: profile.followingCount,
               followersLabel: profile.followersLabel, followingLabel: profile.followingLabel
@@ -339,7 +393,7 @@
           }
         }
         if (cacheChanged) await chrome.storage.local.set({ [storageKey]: [...cached.values()] });
-        status.message = `Scanning… ${status.scanned} new profiles checked; ${status.reused} cached profiles reused${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}.`;
+        status.message = `Scanning… ${status.scanned} new profiles checked; ${status.reused} cached profiles reused${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}${status.unavailableBios ? `; ${status.unavailableBios} bios unavailable` : ""}.`;
         if (run.stopped || status.scanned + status.reused >= run.settings.scanLimit) break;
         window.scrollBy({ top: Math.max(600, window.innerHeight * .8), behavior: "auto" });
         await sleep(900);
@@ -350,6 +404,7 @@
       status.phase = "ready";
       status.message = run.stopped ? "Scan stopped. Review the profiles found so far." :
         status.scanned + status.reused > 0 && status.unavailableCounts === status.scanned + status.reused ? "Could not read required follower or following counts. Remove those profiles from the cache to retry them." :
+        scan.profiles.size === 0 && status.unavailableBios > 0 && (run.settings.bioMode !== "any" || run.settings.bioInclude || run.settings.bioExclude) ? "Could not read bios for some profiles. Try scanning the Following page again." :
         scan.profiles.size === 0 && status.scanned + status.reused > 0 ? "No profiles matched these filters. Adjust filters and scan again." :
         status.scanned + status.reused >= run.settings.scanLimit ? "Scan limit reached. Review and select profiles." :
         status.scanned + status.reused === 0 ? "No profiles found on this Following page." :
@@ -372,10 +427,19 @@
       for (const [key, entry] of missing) {
         if (run.stopped || location.pathname !== run.path) break;
         status.message = `Loading details for @${entry.handle}…`;
+        const cell = [...document.querySelectorAll(cellSelector)].find((item) => handleFromCell(item)?.toLowerCase() === key);
+        if (cell && !entry.bioChecked) {
+          const bio = await readHoverBio({ ...entry, cell }, run);
+          if (bio !== null) {
+            entry.bio = bio;
+            entry.bioChecked = true;
+          }
+        }
         const details = await readProfileDetails(entry.handle);
         if (details) {
           entries.set(key, cacheRecord({ ...entry,
             name: details.name || entry.name, bio: details.bio || entry.bio,
+            bioChecked: Boolean(entry.bioChecked || details.bio),
             avatarUrl: details.avatarUrl || entry.avatarUrl,
             followersCount: details.followersCount ?? entry.followersCount,
             followingCount: details.followingCount ?? entry.followingCount,
@@ -383,6 +447,9 @@
             followingLabel: details.followingLabel || entry.followingLabel,
             detailsChecked: details.followersCount != null && details.followingCount != null
           }));
+          await chrome.storage.local.set({ [cacheKey(run.path)]: [...entries.values()] });
+        } else if (entry.bioChecked) {
+          entries.set(key, cacheRecord(entry));
           await chrome.storage.local.set({ [cacheKey(run.path)]: [...entries.values()] });
         }
         run.progress.done++;
@@ -460,7 +527,7 @@
       const settings = message.settings;
       if (!validSettings(settings)) { reply({ error: "Invalid scan limit or pause." }); return; }
       scan = { path: location.pathname, key: filterKey(settings), profiles: new Map(), selected: new Set(), complete: false, version: 1 };
-      status = { phase: "scanning", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, target: 0, message: "Scanning…" };
+      status = { phase: "scanning", unfollowed: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scanning…" };
       job = { type: "scan", stopped: false, settings, path: location.pathname };
       reply(response(settings));
       void scanPage(job);
@@ -486,7 +553,7 @@
       }
       if (!scan.selected.size) { reply({ error: "Select at least one profile." }); return; }
       job = { type: "unfollow", stopped: false, settings, path: location.pathname, selected: new Set(scan.selected) };
-      status = { phase: "unfollowing", unfollowed: 0, scanned: status.scanned, reused: status.reused, unavailableCounts: status.unavailableCounts, target: scan.selected.size, message: "Starting selected profiles…" };
+      status = { phase: "unfollowing", unfollowed: 0, scanned: status.scanned, reused: status.reused, unavailableCounts: status.unavailableCounts, unavailableBios: status.unavailableBios, target: scan.selected.size, message: "Starting selected profiles…" };
       reply(response(settings));
       void runJob(job);
     } else if (message.type === "GET_CACHE") {

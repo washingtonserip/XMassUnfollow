@@ -203,7 +203,7 @@ function renderCache() {
     link.textContent = `@${profile.handle}`;
     const bio = document.createElement("p");
     bio.className = "cache-bio";
-    bio.textContent = profile.bio || (profile.detailsChecked ? "No bio shown" : "Bio not loaded");
+    bio.textContent = profile.bio || (profile.bioChecked ? "No bio shown" : "Bio not loaded");
     const counts = document.createElement("div");
     counts.className = "cache-counts";
     const countText = (label, count) => label || (count == null ? "—" : count.toLocaleString());
@@ -225,7 +225,7 @@ function renderCache() {
   $("cacheTitle").textContent = cacheOwner ? `Scan history for @${cacheOwner}` : "Scan history";
   $("cacheSummary").textContent = `${cacheEntries.length} cached profile${cacheEntries.length === 1 ? "" : "s"}. New scans reuse their saved details.`;
   $("cacheProgress").textContent = cacheEnriching ? `Loading details: ${cacheProgress?.done || 0} of ${cacheProgress?.total || cacheMissing}. Keep the X tab open.` :
-    cacheMissing ? `${cacheMissing} profile${cacheMissing === 1 ? "" : "s"} need details. Load them to see their picture, bio, and counts.` : "";
+    cacheMissing ? `${cacheMissing} profile${cacheMissing === 1 ? "" : "s"} need details. Load details or scan again to check bios shown on the Following page.` : "";
   $("cacheListNote").textContent = filtered.length > visible.length ? `Showing ${visible.length} of ${filtered.length} matches. Search to narrow the list.` : "";
   $("clearCacheButton").disabled = cacheBusy || cacheEntries.length === 0;
   $("loadCacheDetailsButton").disabled = cacheBusy || cacheMissing === 0;
@@ -303,7 +303,7 @@ function renderProfiles(scan) {
     detail.textContent = `@${profile.handle}${profile.verified ? " · Verified" : ""}${profile.followsYou ? " · Follows you" : ""}`;
     const bio = document.createElement("span");
     bio.className = "profile-bio";
-    bio.textContent = profile.bio || "No bio shown";
+    bio.textContent = profile.bio || (profile.bioChecked ? "No bio shown" : "Bio not loaded");
     text.append(name, detail, bio);
     if (profile.followersLabel || profile.followingLabel) {
       const counts = document.createElement("small");
