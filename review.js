@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const fields = ["scanLimit", "delay", "include", "exclude", "bioMode", "bioInclude", "bioExclude", "followersMin", "followersMax", "followingMin", "followingMax", "skipVerified", "skipFollowers"];
+const { fields, countRangeError } = XMassSettings;
 let tabId = null;
 let polling = null;
 let renderedVersion = -1;
@@ -12,6 +12,9 @@ let cacheEnriching = false;
 let cacheProgress = null;
 let debugEntries = [];
 const debugKey = "debugLog:v1";
+let historyEntries = [];
+const historyKey = "unfollowHistory:v1";
+let historyDisplayLimit = 200;
 
 function logReviewIssue(level, message, stack = "") {
   try {
@@ -21,31 +24,7 @@ function logReviewIssue(level, message, stack = "") {
 }
 
 function settingsFromForm() {
-  const optionalCount = (id) => $(id).value === "" ? null : Number($(id).value);
-  return {
-    scanLimit: Number($("scanLimit").value),
-    delay: Number($("delay").value),
-    include: $("include").value.trim(),
-    exclude: $("exclude").value.trim(),
-    bioMode: $("bioMode").value,
-    bioInclude: $("bioMode").value === "none" ? "" : $("bioInclude").value.trim(),
-    bioExclude: $("bioMode").value === "none" ? "" : $("bioExclude").value.trim(),
-    followersMin: optionalCount("followersMin"),
-    followersMax: optionalCount("followersMax"),
-    followingMin: optionalCount("followingMin"),
-    followingMax: optionalCount("followingMax"),
-    skipVerified: $("skipVerified").checked,
-    skipFollowers: $("skipFollowers").checked
-  };
-}
-
-function countRangeError(settings) {
-  for (const value of [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax]) {
-    if (value !== null && (!Number.isSafeInteger(value) || value < 0)) return "Enter whole, nonnegative follower and following counts.";
-  }
-  if (settings.followersMin !== null && settings.followersMax !== null && settings.followersMin > settings.followersMax) return "Followers: minimum exceeds maximum.";
-  if (settings.followingMin !== null && settings.followingMax !== null && settings.followingMin > settings.followingMax) return "Following: minimum exceeds maximum.";
-  return "";
+  return XMassSettings.readForm();
 }
 
 function updateBioFields(running = false) {
@@ -80,18 +59,93 @@ function showNotice(message, error = false, level = "error") {
 
 function showView(view) {
   activeView = view;
-  for (const [name, tab, panel] of [["scan", "scanTab", "scanPanel"], ["cache", "cacheTab", "cachePanel"], ["debug", "debugTab", "debugPanel"]]) {
+  for (const [name, tab, panel] of [["scan", "scanTab", "scanPanel"], ["cache", "cacheTab", "cachePanel"],
+    ["history", "historyTab", "historyPanel"], ["debug", "debugTab", "debugPanel"]]) {
     const selected = name === view;
     $(tab).setAttribute("aria-selected", String(selected));
     $(tab).tabIndex = selected ? 0 : -1;
     $(panel).hidden = !selected;
   }
   if (view === "cache") void refreshCache();
+  else if (view === "history") {
+    if (tabId === null) showNotice("");
+    void refreshHistory();
+  }
   else if (view === "debug") {
     if (tabId === null) showNotice("");
     void refreshDebug();
   } else if (tabId !== null) void refresh();
   else showNotice("Open an X Following page, then click the extension button from that tab.", true, null);
+}
+
+function renderHistory() {
+  const query = $("historySearch").value.trim().toLocaleLowerCase().replace(/^@/, "");
+  const filtered = historyEntries.filter((entry) =>
+    `${entry.name} ${entry.handle} ${entry.owner}`.toLocaleLowerCase().includes(query));
+  const visible = filtered.slice(0, historyDisplayLimit);
+  const list = $("historyList");
+  const scrollTop = list.scrollTop;
+  list.replaceChildren();
+  if (!visible.length) {
+    const empty = document.createElement("div");
+    empty.className = "history-empty";
+    empty.textContent = historyEntries.length ? "No unfollows match this search." :
+      "No saved unfollows yet. Actions made before history recording was active cannot be recovered.";
+    list.append(empty);
+  }
+  for (const entry of visible) {
+    const row = document.createElement("article");
+    row.className = "history-item";
+    const avatar = document.createElement("span");
+    avatar.className = "profile-avatar";
+    const fallback = document.createElement("span");
+    fallback.className = "avatar-fallback";
+    fallback.textContent = (entry.name || entry.handle).charAt(0).toLocaleUpperCase();
+    avatar.append(fallback);
+    if (safeAvatarUrl(entry.avatarUrl)) {
+      const image = document.createElement("img");
+      image.src = entry.avatarUrl;
+      image.alt = "";
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.referrerPolicy = "no-referrer";
+      image.addEventListener("error", () => image.remove(), { once: true });
+      avatar.append(image);
+    }
+    const copy = document.createElement("div");
+    copy.className = "history-copy";
+    const name = document.createElement("strong");
+    name.textContent = entry.name || entry.handle;
+    const link = document.createElement("a");
+    link.href = `https://x.com/${entry.handle}`;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = `@${entry.handle}`;
+    const source = document.createElement("span");
+    source.className = "history-source";
+    source.textContent = `Unfollowed from @${entry.owner}`;
+    copy.append(name, link, source);
+    const time = document.createElement("time");
+    time.dateTime = entry.time || "";
+    time.textContent = entry.time && !Number.isNaN(Date.parse(entry.time)) ? new Date(entry.time).toLocaleString() : "Unknown time";
+    row.append(avatar, copy, time);
+    list.append(row);
+  }
+  list.scrollTop = scrollTop;
+  $("historySummary").textContent = `${historyEntries.length} confirmed unfollow${historyEntries.length === 1 ? "" : "s"} saved on this device.`;
+  $("historyListNote").textContent = filtered.length > visible.length ? `Showing ${visible.length} of ${filtered.length} matches.` : "";
+  $("showMoreHistoryButton").hidden = filtered.length <= visible.length;
+  $("clearHistoryButton").disabled = historyEntries.length === 0;
+}
+
+async function refreshHistory() {
+  try {
+    const saved = await chrome.storage.local.get(historyKey);
+    historyEntries = Array.isArray(saved[historyKey]) ? saved[historyKey] : [];
+    renderHistory();
+  } catch (error) {
+    showNotice(`Could not read unfollow history: ${error.message}`, true);
+  }
 }
 
 function renderDebug() {
@@ -320,6 +374,7 @@ function renderProfiles(scan) {
 
 function render(result) {
   const { status, scan } = result;
+  const historyReady = result.capabilities?.unfollowHistory === 1;
   const running = status.phase === "scanning" || status.phase === "unfollowing" || status.phase === "enriching";
   $("scanButton").hidden = running;
   $("startButton").hidden = running;
@@ -333,7 +388,7 @@ function render(result) {
     renderProfiles(scan);
     const selected = scan.profiles.filter((p) => p.selected).length;
     $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
-    $("startButton").disabled = running || status.phase === "done" || selected === 0;
+    $("startButton").disabled = running || status.phase === "done" || selected === 0 || !historyReady;
   } else {
     renderedVersion = -1;
     $("startButton").disabled = true;
@@ -343,7 +398,8 @@ function render(result) {
     scan.complete && scan.profiles.length === 0 ? `No profiles matched these filters (${scanCounts}).` :
     scan.complete ? `${scan.profiles.length} matching profiles found (${scanCounts}). Review the list below.` :
     `${scan.profiles.length} matching profiles found so far (${scanCounts}).`;
-  $("progress").textContent = !scan.valid && status.phase === "ready" ? "Filters changed. Scan again." :
+  $("progress").textContent = !historyReady ? "Refresh the X Following tab, then scan again to enable unfollow history." :
+    !scan.valid && status.phase === "ready" ? "Filters changed. Scan again." :
     status.phase === "unfollowing" || status.phase === "done" ?
     `${status.message} Unfollowed ${status.unfollowed} of ${status.target}.` : status.message;
 }
@@ -364,16 +420,7 @@ async function refresh() {
 
 async function init() {
   const saved = await chrome.storage.local.get("settings");
-  if (saved.settings) {
-    if (saved.settings.scanLimit === undefined && saved.settings.limit !== undefined) {
-      saved.settings.scanLimit = saved.settings.limit;
-    }
-    for (const id of fields) {
-      if (saved.settings[id] === undefined) continue;
-      if ($(id).type === "checkbox") $(id).checked = saved.settings[id];
-      else $(id).value = saved.settings[id] === null ? "" : saved.settings[id];
-    }
-  }
+  XMassSettings.applyForm(saved.settings);
   updateBioFields();
   updateFilterBadges(true);
   const requestedTabId = Number(new URLSearchParams(location.search).get("tabId"));
@@ -392,7 +439,7 @@ async function init() {
   }
 }
 
-const views = [["scanTab", "scan"], ["cacheTab", "cache"], ["debugTab", "debug"]];
+const views = [["scanTab", "scan"], ["cacheTab", "cache"], ["historyTab", "history"], ["debugTab", "debug"]];
 for (const [id, view] of views) {
   $(id).addEventListener("click", () => showView(view));
   $(id).addEventListener("keydown", (event) => {
@@ -406,9 +453,37 @@ for (const [id, view] of views) {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes[debugKey]) return;
-  debugEntries = Array.isArray(changes[debugKey].newValue) ? changes[debugKey].newValue : [];
-  if (activeView === "debug") renderDebug();
+  if (area !== "local") return;
+  if (changes.settings && JSON.stringify(settingsFromForm()) !== JSON.stringify(changes.settings.newValue)) {
+    XMassSettings.applyForm(changes.settings.newValue);
+    updateBioFields($("scanLimit").disabled);
+    updateFilterBadges();
+    if (activeView === "scan" && tabId !== null) void refresh();
+  }
+  if (changes[debugKey]) {
+    debugEntries = Array.isArray(changes[debugKey].newValue) ? changes[debugKey].newValue : [];
+    if (activeView === "debug") renderDebug();
+  }
+  if (changes[historyKey]) {
+    historyEntries = Array.isArray(changes[historyKey].newValue) ? changes[historyKey].newValue : [];
+    if (activeView === "history") renderHistory();
+  }
+});
+
+$("historySearch").addEventListener("input", () => { historyDisplayLimit = 200; renderHistory(); });
+$("refreshHistoryButton").addEventListener("click", refreshHistory);
+$("showMoreHistoryButton").addEventListener("click", () => { historyDisplayLimit += 200; renderHistory(); });
+$("clearHistoryButton").addEventListener("click", async () => {
+  if (!historyEntries.length || !confirm(`Clear ${historyEntries.length} saved unfollow records?`)) return;
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "CLEAR_UNFOLLOW_HISTORY" });
+    if (!result?.ok) throw new Error(result?.error || "Could not clear unfollow history.");
+    historyEntries = [];
+    renderHistory();
+    showNotice("Unfollow history cleared.");
+  } catch (error) {
+    showNotice(error.message, true);
+  }
 });
 
 $("debugLevel").addEventListener("change", renderDebug);
@@ -565,6 +640,9 @@ $("settingsForm").addEventListener("submit", async (event) => {
   if (!selected || !confirm(`Unfollow your ${selected} selected profiles?`)) return;
   try {
     await chrome.storage.local.set({ settings });
+    const linked = await send("GET_STATUS", { settings });
+    if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
+    await chrome.tabs.update(tabId, { active: true });
     const result = await send("START", { settings });
     if (result.error) throw new Error(result.error);
     showNotice("");

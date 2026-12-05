@@ -1,7 +1,9 @@
-const followingUrl = /^https:\/\/(www\.)?x\.com\/[A-Za-z0-9_]{1,15}\/following\/?(?:[?#]|$)/i;
 const debugKey = "debugLog:v1";
 const debugLimit = 200;
 let debugQueue = Promise.resolve();
+const historyKey = "unfollowHistory:v1";
+const historyLimit = 5000;
+let historyQueue = Promise.resolve();
 
 function queueDebug(task) {
   const result = debugQueue.then(task);
@@ -35,6 +37,35 @@ function addDebug(entry) {
   });
 }
 
+function queueHistory(task) {
+  const result = historyQueue.then(task);
+  historyQueue = result.catch(() => {});
+  return result;
+}
+
+function recordUnfollow(profile) {
+  return queueHistory(async () => {
+    const handle = String(profile.handle || "");
+    const owner = String(profile.owner || "");
+    const id = profile.id == null ? crypto.randomUUID() : String(profile.id);
+    if (!/^[A-Za-z0-9_]{1,15}$/.test(handle) || !/^[A-Za-z0-9_]{1,15}$/.test(owner) ||
+        (profile.id != null && !/^[a-f0-9-]{36}:[a-z0-9_]{1,15}$/.test(id))) {
+      throw new Error("Invalid unfollow history record.");
+    }
+    let avatarUrl = "";
+    try {
+      const url = new URL(profile.avatarUrl || "");
+      if (url.protocol === "https:" && url.hostname.endsWith(".twimg.com")) avatarUrl = url.href;
+    } catch { /* A text avatar is used when no valid picture is available. */ }
+    const saved = await chrome.storage.local.get(historyKey);
+    const entries = Array.isArray(saved[historyKey]) ? saved[historyKey] : [];
+    if (entries.some((entry) => entry.id === id)) return;
+    entries.unshift({ id, time: new Date().toISOString(), owner, handle,
+      name: String(profile.name || handle).slice(0, 100), avatarUrl });
+    await chrome.storage.local.set({ [historyKey]: entries.slice(0, historyLimit) });
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message?.type === "DEBUG_LOG") {
     addDebug(message).then(() => reply({ ok: true }))
@@ -46,17 +77,14 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
       .catch((error) => reply({ error: `Could not clear debug log: ${error.message}` }));
     return true;
   }
-});
-
-chrome.action.onClicked.addListener(async (tab) => {
-  try {
-    const targetId = tab.url && followingUrl.test(tab.url) ? tab.id : null;
-    const url = new URL(chrome.runtime.getURL("review.html"));
-    if (targetId !== null && targetId !== undefined) url.searchParams.set("tabId", String(targetId));
-    await chrome.tabs.create({ url: url.href, openerTabId: tab.id });
-  } catch (error) {
-    try {
-      await addDebug({ level: "error", source: "Extension", message: error.message, context: "Opening review tab", stack: error.stack });
-    } catch { /* A storage failure cannot be saved to the debug log. */ }
+  if (message?.type === "RECORD_UNFOLLOW") {
+    recordUnfollow(message).then(() => reply({ ok: true }))
+      .catch((error) => reply({ error: `Could not save unfollow history: ${error.message}` }));
+    return true;
+  }
+  if (message?.type === "CLEAR_UNFOLLOW_HISTORY") {
+    queueHistory(() => chrome.storage.local.remove(historyKey)).then(() => reply({ ok: true }))
+      .catch((error) => reply({ error: `Could not clear unfollow history: ${error.message}` }));
+    return true;
   }
 });
