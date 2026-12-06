@@ -1,12 +1,11 @@
 const XMassSettings = (() => {
-  const fields = ["scanLimit", "delay", "include", "exclude", "bioMode", "bioInclude", "bioExclude", "followersMin", "followersMax", "followingMin", "followingMax", "skipVerified", "skipFollowers"];
+  const fields = ["scanLimit", "include", "exclude", "bioMode", "bioInclude", "bioExclude", "followersMin", "followersMax", "followingMin", "followingMax", "skipVerified", "skipFollowers"];
 
   function readForm(root = document) {
     const field = (id) => root.getElementById(id);
     const optionalCount = (id) => field(id).value === "" ? null : Number(field(id).value);
     return {
       scanLimit: Number(field("scanLimit").value),
-      delay: Number(field("delay").value),
       include: field("include").value.trim(),
       exclude: field("exclude").value.trim(),
       bioMode: field("bioMode").value,

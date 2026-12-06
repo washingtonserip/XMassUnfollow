@@ -4,9 +4,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function loadContent(document, storageData = {}) {
+function loadContent(document, storageData = {}, random = Math.random) {
   const source = fs.readFileSync(path.join(__dirname, "../content.js"), "utf8")
-    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, mergeCachedProfile, needsEnrichment, matches }; })();");
+    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, mergeCachedProfile, needsEnrichment, matches, randomIntervalSeconds, validSettings }; })();");
+  const testMath = Object.create(Math);
+  testMath.random = random;
   const context = {
     document,
     location: { origin: "https://x.com", pathname: "/owner/following" },
@@ -14,12 +16,20 @@ function loadContent(document, storageData = {}) {
       storage: { local: { get: async (key) => ({ [key]: storageData[key] }) } } },
     MouseEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     URL,
+    Math: testMath,
     setTimeout,
     clearTimeout
   };
   vm.runInNewContext(source, context);
   return context.testApi;
 }
+
+test("unfollow intervals cover 1 through 30 seconds without a delay setting", () => {
+  const document = { body: {}, querySelectorAll: () => [] };
+  assert.equal(loadContent(document, {}, () => 0).randomIntervalSeconds(), 1);
+  assert.equal(loadContent(document, {}, () => 0.999999999).randomIntervalSeconds(), 30);
+  assert.equal(loadContent(document).validSettings({ scanLimit: 20, bioMode: "any" }), true);
+});
 
 test("reads the matching X hover card bio", async () => {
   const anchor = {
