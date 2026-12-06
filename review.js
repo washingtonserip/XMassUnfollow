@@ -35,18 +35,17 @@ function updateBioFields(running = false) {
   }
 }
 
-function updateFilterBadges(openActive = false) {
+function updateFilterBadges() {
   const settings = settingsFromForm();
   const groups = [
-    ["identityGroup", "identityBadge", Number(Boolean(settings.include)) + Number(Boolean(settings.exclude))],
-    ["bioGroup", "bioBadge", Number(settings.bioMode !== "any") + Number(Boolean(settings.bioInclude)) + Number(Boolean(settings.bioExclude))],
-    ["audienceGroup", "audienceBadge", [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax].filter((value) => value !== null).length],
-    ["keepGroup", "keepBadge", Number(settings.skipVerified) + Number(settings.skipFollowers)]
+    ["identityBadge", Number(Boolean(settings.include)) + Number(Boolean(settings.exclude))],
+    ["bioBadge", Number(settings.bioMode !== "any") + Number(Boolean(settings.bioInclude)) + Number(Boolean(settings.bioExclude))],
+    ["audienceBadge", [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax].filter((value) => value !== null).length],
+    ["keepBadge", Number(settings.skipVerified) + Number(settings.skipFollowers)]
   ];
-  for (const [groupId, badgeId, count] of groups) {
+  for (const [badgeId, count] of groups) {
     $(badgeId).hidden = count === 0;
     $(badgeId).textContent = `${count} active`;
-    if (openActive && count) $(groupId).open = true;
   }
 }
 
@@ -426,7 +425,8 @@ async function init() {
   const saved = await chrome.storage.local.get("settings");
   XMassSettings.applyForm(saved.settings);
   updateBioFields();
-  updateFilterBadges(true);
+  updateFilterBadges();
+  for (const id of ["identityGroup", "bioGroup", "audienceGroup", "keepGroup"]) $(id).open = false;
   const requestedTabId = Number(new URLSearchParams(location.search).get("tabId"));
   if (Number.isSafeInteger(requestedTabId) && requestedTabId > 0) {
     tabId = requestedTabId;

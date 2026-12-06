@@ -160,6 +160,7 @@ async function init() {
   XMassSettings.applyForm(saved.settings);
   updateBioFields();
   updateBadges();
+  for (const id of ["identityGroup", "bioGroup", "audienceGroup", "keepGroup"]) $(id).open = false;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id && followingUrl.test(tab.url || "")) {
     tabId = tab.id;
