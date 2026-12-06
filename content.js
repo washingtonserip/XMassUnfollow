@@ -15,7 +15,30 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const randomIntervalSeconds = () => 1 + Math.floor(Math.random() * 30);
+  const breakAfterUnfollows = 30;
+  const longBreakSeconds = 15 * 60;
+  const delayPlan = (completed) => [
+    ...(completed > 0 && completed % breakAfterUnfollows === 0 ? [{ kind: "break", seconds: longBreakSeconds }] : []),
+    { kind: "random", seconds: randomIntervalSeconds() }
+  ];
   const isFollowingPage = () => /^\/[A-Za-z0-9_]{1,15}\/following\/?$/.test(location.pathname);
+
+  async function waitForDelay(run, handle, delay, completed) {
+    const deadline = Date.now() + delay.seconds * 1000;
+    while (!run.stopped) {
+      if (location.pathname !== run.path) throw new Error("Page changed. Stopped.");
+      const remaining = Math.ceil((deadline - Date.now()) / 1000);
+      if (remaining <= 0) break;
+      if (delay.kind === "break") {
+        const minutes = Math.floor(remaining / 60);
+        const seconds = String(remaining % 60).padStart(2, "0");
+        update(`15-minute break after ${completed} unfollows (${minutes}:${seconds} remaining)…`);
+      } else {
+        update(`Waiting ${remaining}s before @${handle}…`);
+      }
+      await sleep(Math.min(1000, Math.max(1, deadline - Date.now())));
+    }
+  }
 
   function profileAnchorFromCell(cell) {
     return [...cell.querySelectorAll('a[href^="/"]')]
@@ -250,7 +273,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, scanNewOnly: 1 } };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1 } };
   }
 
   function validSettings(settings) {
@@ -489,11 +512,9 @@
           if (!scannedProfile || !matches({ ...scannedProfile, cell: profile.cell,
             verified: profile.verified, followsYou: profile.followsYou }, run.settings)) continue;
           if (waitBeforeNext) {
-            const interval = randomIntervalSeconds();
-            for (let remaining = interval; remaining > 0 && !run.stopped; remaining--) {
-              if (location.pathname !== run.path) throw new Error("Page changed. Stopped.");
-              update(`Waiting ${remaining}s before @${profile.handle}…`);
-              for (let tick = 0; tick < 10 && !run.stopped; tick++) await sleep(100);
+            for (const delay of delayPlan(status.unfollowed)) {
+              await waitForDelay(run, profile.handle, delay, status.unfollowed);
+              if (run.stopped) break;
             }
             waitBeforeNext = false;
             if (run.stopped) break;

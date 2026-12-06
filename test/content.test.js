@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function loadContent(document, storageData = {}, random = Math.random, options = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../content.js"), "utf8")
-    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, needsEnrichment, matches, randomIntervalSeconds, validSettings }; })();");
+    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, needsEnrichment, matches, randomIntervalSeconds, delayPlan, waitForDelay, validSettings }; })();");
   const testMath = Object.create(Math);
   testMath.random = random;
   let listener;
@@ -20,6 +20,7 @@ function loadContent(document, storageData = {}, random = Math.random, options =
     fetch: options.fetch || (async () => ({ ok: false, status: 404 })),
     window: options.window || { innerHeight: 800, scrollBy() {} },
     URL,
+    Date: options.Date || Date,
     Math: testMath,
     setTimeout: options.setTimeout || setTimeout,
     clearTimeout: options.clearTimeout || clearTimeout
@@ -37,6 +38,33 @@ test("unfollow intervals cover 1 through 30 seconds without a delay setting", ()
   assert.equal(loadContent(document, {}, () => 0).randomIntervalSeconds(), 1);
   assert.equal(loadContent(document, {}, () => 0.999999999).randomIntervalSeconds(), 30);
   assert.equal(loadContent(document).validSettings({ scanLimit: 20, bioMode: "any" }), true);
+});
+
+test("every 30 confirmed unfollows adds an interruptible 15-minute break", async () => {
+  let now = 0;
+  const document = { body: {}, querySelectorAll: () => [] };
+  const api = loadContent(document, {}, () => 0, {
+    Date: class extends Date { static now() { return now; } },
+    setTimeout: (callback, ms) => { now += ms; queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  assert.deepEqual(Array.from(api.delayPlan(29), (delay) => delay.seconds), [1]);
+  assert.deepEqual(Array.from(api.delayPlan(30), (delay) => delay.seconds), [900, 1]);
+  assert.deepEqual(Array.from(api.delayPlan(60), (delay) => delay.seconds), [900, 1]);
+  const run = { stopped: false, path: "/owner/following" };
+  await api.waitForDelay(run, "nextprofile", api.delayPlan(30)[0], 30);
+  assert.equal(now, 900_000);
+  assert.match(api.send("GET_STATUS").status.message, /15-minute break after 30 unfollows/);
+
+  const interrupted = { stopped: false, path: "/owner/following" };
+  now = 0;
+  const stopApi = loadContent(document, {}, () => 0, {
+    Date: class extends Date { static now() { return now; } },
+    setTimeout: (callback, ms) => { now += ms; interrupted.stopped = true; queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  await stopApi.waitForDelay(interrupted, "nextprofile", stopApi.delayPlan(30)[0], 30);
+  assert.equal(now, 1000);
 });
 
 test("reads the matching X hover card bio", async () => {
