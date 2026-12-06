@@ -6,17 +6,18 @@ const vm = require("node:vm");
 
 function loadContent(document, storageData = {}, random = Math.random, options = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../content.js"), "utf8")
-    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, needsEnrichment, matches, randomIntervalSeconds, delayPlan, waitForDelay, validSettings }; })();");
+    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, needsEnrichment, matches, randomIntervalSeconds, delayPlan, waitForDelay, validSettings, setRun(run, values) { job = run; status = { ...status, ...values }; }, setUnfollow(implementation) { unfollow = implementation; } }; })();");
   const testMath = Object.create(Math);
   testMath.random = random;
   let listener;
   const context = {
     document,
     location: { origin: "https://x.com", pathname: "/owner/following" },
-    chrome: { runtime: { onMessage: { addListener(callback) { listener = callback; } }, sendMessage: async () => ({}) },
+    chrome: { runtime: { onMessage: { addListener(callback) { listener = callback; } }, sendMessage: options.sendMessage || (async () => ({})) },
       storage: { local: { get: async (key) => ({ [key]: storageData[key] }), set: async (value) => Object.assign(storageData, value) } } },
     MouseEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     AbortController,
+    crypto: require("node:crypto").webcrypto,
     fetch: options.fetch || (async () => ({ ok: false, status: 404 })),
     window: options.window || { innerHeight: 800, scrollBy() {} },
     URL,
@@ -65,6 +66,103 @@ test("every 30 confirmed unfollows adds an interruptible 15-minute break", async
   });
   await stopApi.waitForDelay(interrupted, "nextprofile", stopApi.delayPlan(30)[0], 30);
   assert.equal(now, 1000);
+});
+
+test("pause and resume keep unfollow progress and freeze the long break", async () => {
+  let now = 0;
+  let api;
+  let pausedStatus;
+  const run = { type: "unfollow", stopped: false, pauseRequested: false,
+    path: "/owner/following", selected: new Set(Array.from({ length: 113 }, (_, i) => `user${i}`)) };
+  api = loadContent({ body: {}, querySelectorAll: () => [] }, {}, () => 0, {
+    Date: class extends Date { static now() { return now; } },
+    setTimeout: (callback, ms) => {
+      now += ms;
+      if (now === 1000) assert.equal(api.send("PAUSE").status.phase, "pausing");
+      if (now === 1200) pausedStatus = api.send("GET_STATUS").status;
+      if (now >= 5000 && run.pauseRequested) assert.equal(api.send("RESUME").status.phase, "unfollowing");
+      setImmediate(callback);
+      return 1;
+    },
+    clearTimeout: () => {}
+  });
+  api.setRun(run, { phase: "unfollowing", unfollowed: 65, target: 113 });
+  await api.waitForDelay(run, "nextprofile", { kind: "break", seconds: 900 }, 65);
+  assert.equal(pausedStatus.phase, "paused");
+  assert.equal(pausedStatus.unfollowed, 65);
+  assert.equal(api.send("GET_STATUS").status.unfollowed, 65);
+  assert.equal(run.selected.size, 113);
+  assert.equal(now, 904_000);
+});
+
+test("a paused unfollow run resumes remaining profiles without repeating completed ones", async () => {
+  const handles = ["alice", "bob", "carol"];
+  const cells = handles.map((handle) => ({
+    innerText: `${handle}\n@${handle}\nFollowing\nBio for ${handle}`,
+    querySelector: () => null,
+    querySelectorAll(selector) {
+      if (selector === 'a[href^="/"]') return [{ href: `https://x.com/${handle}` }];
+      if (selector === 'button, [role="button"]') return [{ getAttribute: () => "user-unfollow", textContent: "Following" }];
+      return [];
+    }
+  }));
+  const document = { body: {}, querySelectorAll: (selector) => selector === '[data-testid="UserCell"]' ? cells : [] };
+  let now = 0;
+  let nextTimer = 0;
+  const timers = new Set();
+  const actions = [];
+  let api;
+  let pauseSent = false;
+  const settings = { scanLimit: 3, bioMode: "any" };
+  api = loadContent(document, {}, () => 0, {
+    Date: class extends Date { static now() { return now; } },
+    window: { innerHeight: 800, scrollTo() {}, scrollBy() {} },
+    setTimeout(callback, ms) {
+      const id = ++nextTimer;
+      timers.add(id);
+      setImmediate(() => {
+        if (!timers.delete(id)) return;
+        now += ms;
+        callback();
+      });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+    sendMessage: async (message) => {
+      if (message.type === "RECORD_UNFOLLOW" && !pauseSent) {
+        pauseSent = true;
+        api.send("PAUSE", { settings });
+      }
+      return { ok: true };
+    }
+  });
+  api.setUnfollow(async (profile) => { actions.push(profile.handle); return true; });
+  api.send("SCAN", { settings });
+  let state;
+  for (let i = 0; i < 100; i++) {
+    state = api.send("GET_STATUS", { settings });
+    if (state.status.phase === "ready") break;
+    await new Promise(setImmediate);
+  }
+  assert.equal(state.status.phase, "ready");
+  api.send("START", { settings });
+  for (let i = 0; i < 100; i++) {
+    state = api.send("GET_STATUS", { settings });
+    if (state.status.phase === "paused") break;
+    await new Promise(setImmediate);
+  }
+  assert.equal(state.status.phase, "paused");
+  assert.equal(state.status.unfollowed, 1);
+  assert.deepEqual(actions, ["alice"]);
+  assert.equal(api.send("RESUME", { settings }).status.unfollowed, 1);
+  for (let i = 0; i < 100; i++) {
+    state = api.send("GET_STATUS", { settings });
+    if (state.status.phase === "done") break;
+    await new Promise(setImmediate);
+  }
+  assert.equal(state.status.phase, "done");
+  assert.equal(state.status.unfollowed, 3);
+  assert.deepEqual(actions, handles);
 });
 
 test("reads the matching X hover card bio", async () => {
