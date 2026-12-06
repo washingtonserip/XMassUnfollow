@@ -509,6 +509,8 @@
                 const saved = await chrome.runtime.sendMessage({ type: "RECORD_UNFOLLOW",
                   id: `${run.id}:${key}`, owner: run.path.split("/")[1], handle: profile.handle,
                   name: scannedProfile.name || profile.name,
+                  bio: scannedProfile.bio || profile.bio,
+                  bioChecked: Boolean(scannedProfile.bioChecked || profile.bioChecked),
                   avatarUrl: scannedProfile.avatarUrl || profile.avatarUrl });
                 if (!saved?.ok) throw new Error(saved?.error || "No confirmation from the history store.");
                 historyError = null;

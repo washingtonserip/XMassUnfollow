@@ -89,6 +89,7 @@ button[hidden], #review[hidden] { display: none; }
 .history-copy strong { margin-bottom: 2px; font-size: 13px; }
 .history-copy a { width: max-content; max-width: 100%; color: #536c73; text-decoration: none; font-size: 12px; }
 .history-copy a:hover { text-decoration: underline; }
+.history-bio { margin: 8px 0 0; color: #34474f; font-size: 12px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
 .history-source { margin-top: 8px; color: #23594f; font-size: 12px; }
 .history-item time { flex: none; color: #536e73; font-size: 12px; white-space: nowrap; }
 .debug-panel { padding: 24px; border: 1px solid #dce4e6; border-radius: 12px; background: white; }
