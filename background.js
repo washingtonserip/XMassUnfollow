@@ -61,8 +61,40 @@ function recordUnfollow(profile) {
     const entries = Array.isArray(saved[historyKey]) ? saved[historyKey] : [];
     if (entries.some((entry) => entry.id === id)) return;
     entries.unshift({ id, time: new Date().toISOString(), owner, handle,
-      name: String(profile.name || handle).slice(0, 100), avatarUrl });
+      name: String(profile.name || handle).slice(0, 100),
+      bio: String(profile.bio || "").slice(0, 1000),
+      bioChecked: Boolean(profile.bioChecked || profile.bio), avatarUrl });
     await chrome.storage.local.set({ [historyKey]: entries.slice(0, historyLimit) });
+  });
+}
+
+function readUnfollowHistory() {
+  return queueHistory(async () => {
+    const saved = await chrome.storage.local.get(historyKey);
+    const entries = Array.isArray(saved[historyKey]) ? saved[historyKey] : [];
+    const owners = [...new Set(entries.filter((entry) =>
+      entry && !entry.bio && !entry.bioChecked && /^[A-Za-z0-9_]{1,15}$/.test(entry.owner || ""))
+      .map((entry) => `scanHistory:v1:${entry.owner.toLowerCase()}`))];
+    if (!owners.length) return entries;
+    const caches = await chrome.storage.local.get(owners);
+    const profilesByOwner = new Map(owners.map((key) => [key,
+      new Map((Array.isArray(caches[key]) ? caches[key] : [])
+        .filter((profile) => profile && typeof profile.handle === "string")
+        .map((profile) => [profile.handle.toLowerCase(), profile]))]));
+    let changed = false;
+    for (const entry of entries) {
+      if (!entry || entry.bio || entry.bioChecked || typeof entry.handle !== "string") continue;
+      const profile = profilesByOwner.get(`scanHistory:v1:${String(entry.owner).toLowerCase()}`)
+        ?.get(entry.handle.toLowerCase());
+      if (!profile) continue;
+      const bio = typeof profile.bio === "string" ? profile.bio.slice(0, 1000) : "";
+      if (!bio && !profile.bioChecked) continue;
+      entry.bio = bio;
+      entry.bioChecked = true;
+      changed = true;
+    }
+    if (changed) await chrome.storage.local.set({ [historyKey]: entries });
+    return entries;
   });
 }
 
@@ -80,6 +112,11 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message?.type === "RECORD_UNFOLLOW") {
     recordUnfollow(message).then(() => reply({ ok: true }))
       .catch((error) => reply({ error: `Could not save unfollow history: ${error.message}` }));
+    return true;
+  }
+  if (message?.type === "GET_UNFOLLOW_HISTORY") {
+    readUnfollowHistory().then((entries) => reply({ entries }))
+      .catch((error) => reply({ error: `Could not read unfollow history: ${error.message}` }));
     return true;
   }
   if (message?.type === "CLEAR_UNFOLLOW_HISTORY") {

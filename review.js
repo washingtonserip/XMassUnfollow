@@ -80,7 +80,7 @@ function showView(view) {
 function renderHistory() {
   const query = $("historySearch").value.trim().toLocaleLowerCase().replace(/^@/, "");
   const filtered = historyEntries.filter((entry) =>
-    `${entry.name} ${entry.handle} ${entry.owner}`.toLocaleLowerCase().includes(query));
+    `${entry.name} ${entry.handle} ${entry.owner} ${entry.bio || ""}`.toLocaleLowerCase().includes(query));
   const visible = filtered.slice(0, historyDisplayLimit);
   const list = $("historyList");
   const scrollTop = list.scrollTop;
@@ -120,10 +120,13 @@ function renderHistory() {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = `@${entry.handle}`;
+    const bio = document.createElement("p");
+    bio.className = "history-bio";
+    bio.textContent = entry.bio || (entry.bioChecked ? "No bio shown" : "Bio not available");
     const source = document.createElement("span");
     source.className = "history-source";
     source.textContent = `Unfollowed from @${entry.owner}`;
-    copy.append(name, link, source);
+    copy.append(name, link, bio, source);
     const time = document.createElement("time");
     time.dateTime = entry.time || "";
     time.textContent = entry.time && !Number.isNaN(Date.parse(entry.time)) ? new Date(entry.time).toLocaleString() : "Unknown time";
@@ -139,8 +142,9 @@ function renderHistory() {
 
 async function refreshHistory() {
   try {
-    const saved = await chrome.storage.local.get(historyKey);
-    historyEntries = Array.isArray(saved[historyKey]) ? saved[historyKey] : [];
+    const result = await chrome.runtime.sendMessage({ type: "GET_UNFOLLOW_HISTORY" });
+    if (!Array.isArray(result?.entries)) throw new Error(result?.error || "History store did not return entries.");
+    historyEntries = result.entries;
     renderHistory();
   } catch (error) {
     showNotice(`Could not read unfollow history: ${error.message}`, true);
@@ -276,9 +280,9 @@ function renderCache() {
   }
   list.scrollTop = scrollTop;
   $("cacheTitle").textContent = cacheOwner ? `Scan history for @${cacheOwner}` : "Scan history";
-  $("cacheSummary").textContent = `${cacheEntries.length} cached profile${cacheEntries.length === 1 ? "" : "s"}. New scans reuse their saved details.`;
+  $("cacheSummary").textContent = `${cacheEntries.length} cached profile${cacheEntries.length === 1 ? "" : "s"}. New scans skip these profiles.`;
   $("cacheProgress").textContent = cacheEnriching ? `Loading details: ${cacheProgress?.done || 0} of ${cacheProgress?.total || cacheMissing}. Keep the X tab open.` :
-    cacheMissing ? `${cacheMissing} profile${cacheMissing === 1 ? "" : "s"} need details. Load details or scan again to check bios shown on the Following page.` : "";
+    cacheMissing ? `${cacheMissing} profile${cacheMissing === 1 ? "" : "s"} need details. Use Load missing details to update them.` : "";
   $("cacheListNote").textContent = filtered.length > visible.length ? `Showing ${visible.length} of ${filtered.length} matches. Search to narrow the list.` : "";
   $("clearCacheButton").disabled = cacheBusy || cacheEntries.length === 0;
   $("loadCacheDetailsButton").disabled = cacheBusy || cacheMissing === 0;

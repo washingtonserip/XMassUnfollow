@@ -19,7 +19,7 @@ A small Chrome extension for unfollowing profiles from the X Following page. It 
 
 The **Cache** tab shows each scanned profile’s picture, name, handle, bio, and displayed follower and following counts. Search by name, handle, or bio; remove individual profiles to include them in a future scan; or clear the account’s cache to start over. For profiles cached by an older version of the extension, choose **Load missing details** to fetch their information. You can stop that process and resume it later.
 
-The **History** tab lists confirmed unfollows with the profile, source Following account, and time. The newest 5,000 records are saved locally. Reload both the extension and the X Following tab after updating: the popup blocks unfollowing when the page still has an older script that cannot record history. Actions made before recording was active cannot be reconstructed from the scan cache.
+The **History** tab lists confirmed unfollows with the profile, bio, source Following account, and time. The newest 5,000 records are saved locally. Older history entries recover their bios from the local scan cache when available. Reload both the extension and the X Following tab after updating: the popup blocks unfollowing when the page still has an older script that cannot record history. Actions made before recording was active cannot be reconstructed from the scan cache.
 
 The **Debug** tab keeps a local list of errors and warnings from scans, cache loading, unfollowing, and the review tab. Entries include a timestamp and context; repeated issues are grouped. The newest 200 entries remain after closing or restarting the extension until you choose **Clear log**. The tab is available even when the linked X tab is closed.
 

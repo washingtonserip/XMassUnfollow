@@ -9,7 +9,7 @@ function loadBackground() {
   let listener;
   const chrome = {
     storage: { local: {
-      async get(key) { return { [key]: saved[key] }; },
+      async get(key) { return Array.isArray(key) ? Object.fromEntries(key.map((item) => [item, saved[item]])) : { [key]: saved[key] }; },
       async set(values) { Object.assign(saved, values); },
       async remove(key) { delete saved[key]; }
     } },
@@ -23,12 +23,36 @@ function loadBackground() {
 test("confirmed unfollows are saved once and survive duplicate delivery", async () => {
   const { saved, send } = loadBackground();
   const message = { type: "RECORD_UNFOLLOW", id: "74b23470-19b6-4b86-94b6-86a707d64159:alice",
-    owner: "owner", handle: "alice", name: "Alice", avatarUrl: "https://pbs.twimg.com/profile_images/a.jpg" };
+    owner: "owner", handle: "alice", name: "Alice", bio: "Writer and runner", bioChecked: true,
+    avatarUrl: "https://pbs.twimg.com/profile_images/a.jpg" };
   assert.equal((await send(message)).ok, true);
   assert.equal((await send(message)).ok, true);
   assert.equal(saved["unfollowHistory:v1"].length, 1);
   assert.equal(saved["unfollowHistory:v1"][0].handle, "alice");
   assert.equal(saved["unfollowHistory:v1"][0].owner, "owner");
+  assert.equal(saved["unfollowHistory:v1"][0].bio, "Writer and runner");
+  assert.equal(saved["unfollowHistory:v1"][0].bioChecked, true);
+});
+
+test("older unfollow records recover bios from cache and keep them after cache removal", async () => {
+  const { saved, send } = loadBackground();
+  saved["unfollowHistory:v1"] = [
+    { id: "first", owner: "owner", handle: "alice", name: "Alice" },
+    { id: "second", owner: "owner", handle: "bob", name: "Bob" }
+  ];
+  saved["scanHistory:v1:owner"] = [
+    { handle: "alice", bio: "Writer and runner", bioChecked: true },
+    { handle: "bob", bio: "", bioChecked: true }
+  ];
+  const result = await send({ type: "GET_UNFOLLOW_HISTORY" });
+  assert.equal(result.entries[0].bio, "Writer and runner");
+  assert.equal(result.entries[0].bioChecked, true);
+  assert.equal(result.entries[1].bio, "");
+  assert.equal(result.entries[1].bioChecked, true);
+  delete saved["scanHistory:v1:owner"];
+  const persisted = await send({ type: "GET_UNFOLLOW_HISTORY" });
+  assert.equal(persisted.entries[0].bio, "Writer and runner");
+  assert.equal(persisted.entries[1].bioChecked, true);
 });
 
 test("invalid history records are rejected and clearing removes saved entries", async () => {
