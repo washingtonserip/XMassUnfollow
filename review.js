@@ -376,31 +376,33 @@ function render(result) {
   const historyReady = result.capabilities?.unfollowHistory === 1;
   const bioReaderReady = result.capabilities?.bioReadVersion === 2;
   const timingReady = result.capabilities?.randomInterval === 1;
+  const newScanReady = result.capabilities?.scanNewOnly === 1;
   const running = status.phase === "scanning" || status.phase === "unfollowing" || status.phase === "enriching";
   $("scanButton").hidden = running;
   $("startButton").hidden = running;
   $("stopButton").hidden = !running;
   for (const id of fields) $(id).disabled = running;
   updateBioFields(running);
-  $("scanButton").disabled = tabId === null || !bioReaderReady || !timingReady;
+  $("scanButton").disabled = tabId === null || !bioReaderReady || !timingReady || !newScanReady;
   const reviewReady = scan.valid && scan.complete;
   $("review").hidden = !reviewReady;
   if (reviewReady) {
     renderProfiles(scan);
     const selected = scan.profiles.filter((p) => p.selected).length;
     $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
-    $("startButton").disabled = running || status.phase === "done" || selected === 0 || !historyReady || !bioReaderReady || !timingReady;
+    $("startButton").disabled = running || status.phase === "done" || selected === 0 || !historyReady || !bioReaderReady || !timingReady || !newScanReady;
   } else {
     renderedVersion = -1;
     $("startButton").disabled = true;
   }
-  const scanCounts = `${status.scanned} new checked${status.reused ? `; ${status.reused} cached reused` : ""}${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}`;
+  const scanCounts = `${status.scanned} new checked${status.skippedCached ? `; ${status.skippedCached} cached skipped` : ""}${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}`;
   $("preview").textContent = !scan.valid ? "Scan the page to see matching profiles." :
-    scan.complete && scan.profiles.length === 0 ? `No profiles matched these filters (${scanCounts}).` :
+    scan.complete && scan.profiles.length === 0 ? `${status.scanned ? "No new profiles matched these filters" : "No new profiles found"} (${scanCounts}).` :
     scan.complete ? `${scan.profiles.length} matching profiles found (${scanCounts}). Review the list below.` :
     `${scan.profiles.length} matching profiles found so far (${scanCounts}).`;
   $("progress").textContent = !timingReady ? "Refresh the X Following tab to load automatic intervals, then scan again." :
     !bioReaderReady ? "Refresh the X Following tab to load the updated bio reader, then scan again." :
+    !newScanReady ? "Refresh the X Following tab to scan only new profiles." :
     !historyReady ? "Refresh the X Following tab, then scan again to enable unfollow history." :
     !scan.valid && status.phase === "ready" ? "Filters changed. Scan again." :
     status.phase === "unfollowing" || status.phase === "done" ?
@@ -646,6 +648,7 @@ $("settingsForm").addEventListener("submit", async (event) => {
     const linked = await send("GET_STATUS", { settings });
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
+    if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
     await chrome.tabs.update(tabId, { active: true });
     const result = await send("START", { settings });
