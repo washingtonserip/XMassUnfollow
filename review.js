@@ -15,6 +15,7 @@ const debugKey = "debugLog:v1";
 let historyEntries = [];
 const historyKey = "unfollowHistory:v1";
 let historyDisplayLimit = 200;
+let currentStatus = null;
 
 function logReviewIssue(level, message, stack = "") {
   try {
@@ -382,20 +383,36 @@ function render(result) {
   const timingReady = result.capabilities?.randomInterval === 1;
   const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
-  const running = status.phase === "scanning" || status.phase === "unfollowing" || status.phase === "enriching";
-  $("scanButton").hidden = running;
+  const pauseReady = result.capabilities?.pauseResume === 1;
+  currentStatus = status;
+  const paused = status.phase === "paused";
+  const pausing = status.phase === "pausing";
+  const running = ["scanning", "unfollowing", "enriching", "pausing", "stopping"].includes(status.phase);
+  const locked = running || paused;
+  $("scanButton").hidden = locked;
   $("startButton").hidden = running;
-  $("stopButton").hidden = !running;
-  for (const id of fields) $(id).disabled = running;
-  updateBioFields(running);
-  $("scanButton").disabled = tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
+  $("stopButton").hidden = !locked;
+  $("stopButton").disabled = pausing || status.phase === "stopping";
+  $("stopButton").textContent = paused ? "End run" :
+    ["unfollowing", "pausing"].includes(status.phase) ? "Pause unfollow" :
+    status.phase === "enriching" ? "Stop loading" : "Stop scan";
+  for (const id of fields) $(id).disabled = locked;
+  updateBioFields(locked);
+  $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
   const reviewReady = scan.valid && scan.complete;
   $("review").hidden = !reviewReady;
   if (reviewReady) {
     renderProfiles(scan);
+    for (const checkbox of $("profileList").querySelectorAll('input[type="checkbox"]')) checkbox.disabled = locked;
+    $("selectAll").disabled = locked;
+    $("selectNone").disabled = locked;
     const selected = scan.profiles.filter((p) => p.selected).length;
-    $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
-    $("startButton").disabled = running || status.phase === "done" || selected === 0 || !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
+    $("selectedCount").textContent = paused ? `${status.unfollowed} of ${status.target} unfollowed` :
+      `${selected} of ${scan.profiles.length} selected`;
+    $("startButton").textContent = paused ? "Resume unfollow" : "Unfollow selected profiles";
+    $("startButton").disabled = running || status.phase === "done" ||
+      (paused ? status.unfollowed >= status.target : selected === 0) ||
+      !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
   } else {
     renderedVersion = -1;
     $("startButton").disabled = true;
@@ -407,11 +424,12 @@ function render(result) {
     `${scan.profiles.length} matching profiles found so far (${scanCounts}).`;
   $("progress").textContent = !timingReady ? "Refresh the X Following tab to load automatic intervals, then scan again." :
     !longBreakReady ? "Refresh the X Following tab to load the 15-minute breaks, then scan again." :
+    !pauseReady ? "Refresh the X Following tab to enable pause and resume." :
     !bioReaderReady ? "Refresh the X Following tab to load the updated bio reader, then scan again." :
     !newScanReady ? "Refresh the X Following tab to scan only new profiles." :
     !historyReady ? "Refresh the X Following tab, then scan again to enable unfollow history." :
     !scan.valid && status.phase === "ready" ? "Filters changed. Scan again." :
-    status.phase === "unfollowing" || status.phase === "done" ?
+    ["unfollowing", "pausing", "paused", "stopping", "done"].includes(status.phase) ?
     `${status.message} Unfollowed ${status.unfollowed} of ${status.target}.` : status.message;
 }
 
@@ -640,6 +658,16 @@ for (const [id, mode] of [["selectAll", "all"], ["selectNone", "none"]]) {
 
 $("settingsForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (currentStatus?.phase === "paused") {
+    try {
+      await chrome.tabs.update(tabId, { active: true });
+      const result = await send("RESUME", { settings: settingsFromForm() });
+      if (result.error) throw new Error(result.error);
+      showNotice("");
+      render(result);
+    } catch (error) { showNotice(error.message, true); }
+    return;
+  }
   const settings = settingsFromForm();
   if (!Number.isInteger(settings.scanLimit) || settings.scanLimit < 1 || settings.scanLimit > 500) {
     showNotice("Choose a scan limit of 1–500 profiles.", true, "warning");
@@ -654,6 +682,7 @@ $("settingsForm").addEventListener("submit", async (event) => {
     const linked = await send("GET_STATUS", { settings });
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
     if (linked.capabilities?.longBreak !== 1) throw new Error("Refresh the X Following tab to load the 15-minute breaks, then scan again.");
+    if (linked.capabilities?.pauseResume !== 1) throw new Error("Refresh the X Following tab to enable pause and resume, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
@@ -668,8 +697,12 @@ $("settingsForm").addEventListener("submit", async (event) => {
 });
 
 $("stopButton").addEventListener("click", async () => {
+  if (currentStatus?.phase === "paused" && !confirm("End this run? Remaining profiles will not be unfollowed.")) return;
   try {
-    render(await send("STOP", { settings: settingsFromForm() }));
+    const type = currentStatus?.phase === "unfollowing" ? "PAUSE" : "STOP";
+    const result = await send(type, { settings: settingsFromForm() });
+    if (result.error) throw new Error(result.error);
+    render(result);
   } catch (error) {
     showNotice(error.message, true);
   }

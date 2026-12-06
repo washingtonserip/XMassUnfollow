@@ -23,9 +23,26 @@
   ];
   const isFollowingPage = () => /^\/[A-Za-z0-9_]{1,15}\/following\/?$/.test(location.pathname);
 
+  async function pausePoint(run) {
+    if (!run.pauseRequested) return;
+    status.phase = "paused";
+    update(`Paused. Unfollowed ${status.unfollowed} of ${status.target}.`);
+    while (run.pauseRequested && !run.stopped) await sleep(200);
+    if (!run.stopped) {
+      status.phase = "unfollowing";
+      update(`Resuming. Unfollowed ${status.unfollowed} of ${status.target}.`);
+    }
+  }
+
   async function waitForDelay(run, handle, delay, completed) {
-    const deadline = Date.now() + delay.seconds * 1000;
+    let deadline = Date.now() + delay.seconds * 1000;
     while (!run.stopped) {
+      if (run.pauseRequested) {
+        const pausedAt = Date.now();
+        await pausePoint(run);
+        deadline += Date.now() - pausedAt;
+        if (run.stopped) break;
+      }
       if (location.pathname !== run.path) throw new Error("Page changed. Stopped.");
       const remaining = Math.ceil((deadline - Date.now()) / 1000);
       if (remaining <= 0) break;
@@ -263,7 +280,8 @@
   }
 
   function publicScan(settings) {
-    const valid = scan && scan.path === location.pathname && scan.key === filterKey(settings);
+    const activeRun = job?.type === "unfollow" && !job.stopped && scan?.path === job.path;
+    const valid = scan && scan.path === location.pathname && (scan.key === filterKey(settings) || activeRun);
     return {
       valid: Boolean(valid),
       complete: Boolean(valid && scan.complete),
@@ -273,7 +291,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1 } };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1 } };
   }
 
   function validSettings(settings) {
@@ -499,11 +517,14 @@
       window.scrollTo({ top: 0, behavior: "auto" });
       await sleep(900);
       while (!run.stopped && status.unfollowed < run.selected.size) {
+        await pausePoint(run);
+        if (run.stopped) break;
         if (location.pathname !== run.path || !isFollowingPage()) throw new Error("Page changed. Stopped.");
         const profiles = [...document.querySelectorAll(cellSelector)].map(profileFromCell).filter(Boolean);
         const fresh = profiles.filter((p) => !seen.has(p.handle.toLowerCase()));
         if (fresh.length) emptyScrolls = 0;
         for (const profile of fresh) {
+          await pausePoint(run);
           if (run.stopped || status.unfollowed >= run.selected.size) break;
           const key = profile.handle.toLowerCase();
           seen.add(key);
@@ -519,6 +540,8 @@
             waitBeforeNext = false;
             if (run.stopped) break;
           }
+          await pausePoint(run);
+          if (run.stopped) break;
           update(`Checking @${profile.handle}…`);
           if (await unfollow(profile, run)) {
             status.unfollowed++;
@@ -550,6 +573,8 @@
         if (run.stopped || status.unfollowed >= run.selected.size) break;
         window.scrollBy({ top: Math.max(600, window.innerHeight * .8), behavior: "auto" });
         await sleep(900);
+        await pausePoint(run);
+        if (run.stopped) break;
         if (!fresh.length) emptyScrolls++;
         if (emptyScrolls >= 5) break;
         update("Scanning more profiles…");
@@ -602,7 +627,8 @@
         reply({ error: "Complete a scan with the current scan limit and filters first." }); return;
       }
       if (!scan.selected.size) { reply({ error: "Select at least one profile." }); return; }
-      job = { type: "unfollow", id: crypto.randomUUID(), stopped: false, settings, path: location.pathname, selected: new Set(scan.selected) };
+      job = { type: "unfollow", id: crypto.randomUUID(), stopped: false, pauseRequested: false,
+        settings, path: location.pathname, selected: new Set(scan.selected) };
       status = { phase: "unfollowing", unfollowed: 0, historyFailures: 0, scanned: status.scanned, skippedCached: status.skippedCached, unavailableCounts: status.unavailableCounts, unavailableBios: status.unavailableBios, target: scan.selected.size, message: "Starting selected profiles…" };
       reply(response(settings));
       void runJob(job);
@@ -646,9 +672,25 @@
       }).catch((error) => reply({ error: `Could not reset scan history: ${error.message}` }))
         .finally(() => { cacheBusy = false; });
       return true;
+    } else if (message.type === "PAUSE") {
+      if (job?.type !== "unfollow" || job.stopped) { reply({ error: "No unfollow run is active." }); return; }
+      if (!job.pauseRequested) {
+        job.pauseRequested = true;
+        status.phase = "pausing";
+        update(`Pausing after the current action… Unfollowed ${status.unfollowed} of ${status.target}.`);
+      }
+      reply(response(message.settings || {}));
+    } else if (message.type === "RESUME") {
+      if (job?.type !== "unfollow" || job.stopped || !job.pauseRequested) { reply({ error: "No paused unfollow run to resume." }); return; }
+      if (location.pathname !== job.path) { reply({ error: "Return to the original Following page before resuming." }); return; }
+      job.pauseRequested = false;
+      status.phase = "unfollowing";
+      update(`Resuming. Unfollowed ${status.unfollowed} of ${status.target}.`);
+      reply(response(message.settings || {}));
     } else if (message.type === "STOP") {
       if (job) {
         job.stopped = true;
+        if (job.type === "unfollow") status.phase = "stopping";
         update("Stopping…");
       }
       reply(response(message.settings || {}));

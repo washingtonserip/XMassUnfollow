@@ -5,6 +5,7 @@ let polling = null;
 let renderedVersion = -1;
 let confirmationOpen = false;
 let currentScan = null;
+let currentStatus = null;
 
 function showNotice(message) {
   $("notice").textContent = message;
@@ -91,16 +92,24 @@ function render(result) {
   const timingReady = result.capabilities?.randomInterval === 1;
   const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
+  const pauseReady = result.capabilities?.pauseResume === 1;
   currentScan = scan;
-  const running = ["scanning", "unfollowing", "enriching"].includes(status.phase);
-  for (const id of XMassSettings.fields) $(id).disabled = running;
-  updateBioFields(running);
-  $("scanButton").hidden = running;
-  $("scanButton").disabled = running || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
-  $("stopButton").hidden = !running;
-  $("stopButton").textContent = status.phase === "unfollowing" ? "Stop unfollow" : status.phase === "enriching" ? "Stop loading" : "Stop scan";
+  currentStatus = status;
+  const paused = status.phase === "paused";
+  const pausing = status.phase === "pausing";
+  const running = ["scanning", "unfollowing", "enriching", "pausing", "stopping"].includes(status.phase);
+  const locked = running || paused;
+  for (const id of XMassSettings.fields) $(id).disabled = locked;
+  updateBioFields(locked);
+  $("scanButton").hidden = locked;
+  $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
+  $("stopButton").hidden = !locked;
+  $("stopButton").disabled = pausing || status.phase === "stopping";
+  $("stopButton").textContent = paused ? "End run" :
+    ["unfollowing", "pausing"].includes(status.phase) ? "Pause unfollow" :
+    status.phase === "enriching" ? "Stop loading" : "Stop scan";
   $("scanStatus").textContent = status.message;
-  const ready = scan.valid && scan.complete && status.phase === "ready";
+  const ready = scan.valid && scan.complete && (status.phase === "ready" || paused);
   if (ready && renderedVersion === -1) {
     for (const id of ["identityGroup", "bioGroup", "audienceGroup", "keepGroup"]) $(id).open = false;
     document.querySelector("main").scrollTop = 0;
@@ -108,20 +117,26 @@ function render(result) {
   $("review").hidden = !ready || scan.profiles.length === 0;
   if (ready) {
     renderProfiles(scan);
+    for (const checkbox of $("profileList").querySelectorAll('input[type="checkbox"]')) checkbox.disabled = locked;
+    $("selectAll").disabled = locked;
+    $("selectNone").disabled = locked;
     const selected = scan.profiles.filter((profile) => profile.selected).length;
-    $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
+    $("selectedCount").textContent = paused ? `${status.unfollowed} of ${status.target} unfollowed` :
+      `${selected} of ${scan.profiles.length} selected`;
     $("startButton").hidden = scan.profiles.length === 0;
-    $("startButton").disabled = selected === 0 || !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
+    $("startButton").textContent = paused ? "Resume unfollow" : "Unfollow selected";
+    $("startButton").disabled = (paused ? status.unfollowed >= status.target : selected === 0) ||
+      !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
     $("confirmText").textContent = `Unfollow ${selected} selected profile${selected === 1 ? "" : "s"}? Keep the X tab active while it runs.`;
   } else {
     renderedVersion = -1;
     confirmationOpen = false;
     $("startButton").hidden = true;
   }
-  $("confirmPanel").hidden = !confirmationOpen || !ready;
+  $("confirmPanel").hidden = !confirmationOpen || !ready || paused;
   $("scanButton").textContent = ready ? "Scan again" : "Scan Following page";
   $("scanButton").classList.toggle("secondary-action", ready);
-  if (status.phase === "unfollowing" || status.phase === "done") {
+  if (["unfollowing", "pausing", "paused", "stopping", "done"].includes(status.phase)) {
     $("scanResult").textContent = `Unfollowed ${status.unfollowed} of ${status.target} selected profiles`;
   } else if (status.phase === "scanning") {
     $("scanResult").textContent = `${scan.profiles.length} matching profiles found so far`;
@@ -135,6 +150,7 @@ function render(result) {
   }
   if (!timingReady) $("scanResult").textContent = "Refresh the X tab to load automatic intervals.";
   else if (!longBreakReady) $("scanResult").textContent = "Refresh the X tab to load the 15-minute breaks.";
+  else if (!pauseReady) $("scanResult").textContent = "Refresh the X tab to enable pause and resume.";
   else if (!bioReaderReady) $("scanResult").textContent = "Refresh the X tab to load the updated bio reader.";
   else if (!newScanReady) $("scanResult").textContent = "Refresh the X tab to scan only new profiles.";
   else if (!historyReady) $("scanResult").textContent = "Refresh the X tab, then scan again before unfollowing.";
@@ -246,8 +262,21 @@ for (const [id, mode] of [["selectAll", "all"], ["selectNone", "none"]]) {
   });
 }
 
-$("startButton").addEventListener("click", () => {
+$("startButton").addEventListener("click", async () => {
   if (!currentScan?.valid || !currentScan.complete || $("startButton").disabled || !currentScan.profiles.some((profile) => profile.selected)) return;
+  if (currentStatus?.phase === "paused") {
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (activeTab?.id !== tabId || !followingUrl.test(activeTab.url || "")) {
+        throw new Error("Return to the X Following tab and reopen the popup before resuming.");
+      }
+      const result = await send("RESUME", { settings: XMassSettings.readForm() });
+      if (result.error) throw new Error(result.error);
+      showNotice("");
+      render(result);
+    } catch (error) { showNotice(error.message); }
+    return;
+  }
   confirmationOpen = true;
   $("confirmPanel").hidden = false;
   $("confirmUnfollowButton").focus();
@@ -270,6 +299,7 @@ $("confirmUnfollowButton").addEventListener("click", async () => {
     const linked = await send("GET_STATUS", { settings });
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
     if (linked.capabilities?.longBreak !== 1) throw new Error("Refresh the X Following tab to load the 15-minute breaks, then scan again.");
+    if (linked.capabilities?.pauseResume !== 1) throw new Error("Refresh the X Following tab to enable pause and resume, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
@@ -284,8 +314,12 @@ $("confirmUnfollowButton").addEventListener("click", async () => {
 });
 
 $("stopButton").addEventListener("click", async () => {
+  if (currentStatus?.phase === "paused" && !confirm("End this run? Remaining profiles will not be unfollowed.")) return;
   try {
-    render(await send("STOP", { settings: XMassSettings.readForm() }));
+    const type = currentStatus?.phase === "unfollowing" ? "PAUSE" : "STOP";
+    const result = await send(type, { settings: XMassSettings.readForm() });
+    if (result.error) throw new Error(result.error);
+    render(result);
   } catch (error) {
     showNotice(error.message);
   }
