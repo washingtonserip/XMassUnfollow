@@ -5,7 +5,7 @@
   let job = null;
   let cacheBusy = false;
   let scan = null;
-  let status = { phase: "idle", unfollowed: 0, historyFailures: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scan the page to review profiles." };
+  let status = { phase: "idle", unfollowed: 0, historyFailures: 0, scanned: 0, skippedCached: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scan the page to review profiles." };
 
   function logIssue(level, message, context = location.pathname, stack = "") {
     try {
@@ -215,27 +215,6 @@
     };
   }
 
-  function mergeCachedProfile(profile, saved) {
-    if (!saved) return profile;
-    return {
-      ...profile,
-      name: profile.name || saved.name,
-      bio: profile.bio || saved.bio,
-      bioChecked: Boolean(profile.bioChecked || saved.bioChecked || profile.bio || saved.bio),
-      avatarUrl: profile.avatarUrl || saved.avatarUrl,
-      followersCount: saved.followersCount,
-      followingCount: saved.followingCount,
-      followersLabel: saved.followersLabel,
-      followingLabel: saved.followingLabel,
-      detailsChecked: saved.detailsChecked
-    };
-  }
-
-  function needsRequiredCounts(profile, settings) {
-    return ((settings.followersMin != null || settings.followersMax != null) && profile.followersCount == null) ||
-      ((settings.followingMin != null || settings.followingMax != null) && profile.followingCount == null);
-  }
-
   async function cachedEntries(path) {
     const key = cacheKey(path);
     const saved = await chrome.storage.local.get(key);
@@ -271,7 +250,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1 } };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, scanNewOnly: 1 } };
   }
 
   function validSettings(settings) {
@@ -351,15 +330,15 @@
         if (fresh.length) idle = 0;
         let cacheChanged = false;
         for (const entry of fresh) {
-          if (run.stopped || status.scanned + status.reused >= run.settings.scanLimit) break;
+          if (run.stopped || status.scanned >= run.settings.scanLimit) break;
           const key = entry.handle.toLowerCase();
           seen.add(key);
-          const saved = cached.get(key);
-          const cardProfile = profileFromCell(entry.cell);
-          if (!cardProfile) continue;
-          const profile = mergeCachedProfile(cardProfile, saved);
-          if (saved) status.reused++;
-          else status.scanned++;
+          if (cached.has(key)) {
+            status.skippedCached++;
+            continue;
+          }
+          const profile = profileFromCell(entry.cell);
+          if (!profile) continue;
           if (!profile.bioChecked) {
             status.message = `Reading bio for @${profile.handle}…`;
             const bio = await readHoverBio(profile, run);
@@ -374,32 +353,30 @@
             profile.bio = refreshedCard.bio;
             profile.bioChecked = true;
           }
-          if (!saved || needsRequiredCounts(profile, run.settings)) {
-            status.message = `Reading profile details for @${profile.handle}…`;
-            const details = await readProfileDetails(profile.handle);
-            if (details) Object.assign(profile, {
-              name: profile.name || details.name, bio: profile.bio || details.bio,
-              bioChecked: Boolean(profile.bioChecked || details.bio),
-              avatarUrl: profile.avatarUrl || details.avatarUrl,
-              followersCount: details.followersCount ?? profile.followersCount,
-              followingCount: details.followingCount ?? profile.followingCount,
-              followersLabel: details.followersLabel || profile.followersLabel,
-              followingLabel: details.followingLabel || profile.followingLabel,
-              detailsChecked: (details.followersCount ?? profile.followersCount) != null &&
-                (details.followingCount ?? profile.followingCount) != null
-            });
-            if (run.stopped) break;
-            await sleep(250);
-          }
+          status.message = `Reading profile details for @${profile.handle}…`;
+          const details = await readProfileDetails(profile.handle);
+          if (details) Object.assign(profile, {
+            name: profile.name || details.name, bio: profile.bio || details.bio,
+            bioChecked: Boolean(profile.bioChecked || details.bio),
+            avatarUrl: profile.avatarUrl || details.avatarUrl,
+            followersCount: details.followersCount ?? profile.followersCount,
+            followingCount: details.followingCount ?? profile.followingCount,
+            followersLabel: details.followersLabel || profile.followersLabel,
+            followingLabel: details.followingLabel || profile.followingLabel,
+            detailsChecked: (details.followersCount ?? profile.followersCount) != null &&
+              (details.followingCount ?? profile.followingCount) != null
+          });
+          if (run.stopped) break;
+          await sleep(250);
+          if (run.stopped) break;
+          status.scanned++;
           const missingFollowers = (run.settings.followersMin != null || run.settings.followersMax != null) && profile.followersCount == null;
           const missingFollowing = (run.settings.followingMin != null || run.settings.followingMax != null) && profile.followingCount == null;
           if (missingFollowers || missingFollowing) status.unavailableCounts++;
           if (!profile.bioChecked) status.unavailableBios++;
           const record = cacheRecord(profile);
-          if (!saved || JSON.stringify(saved) !== JSON.stringify(record)) {
-            cached.set(key, record);
-            cacheChanged = true;
-          }
+          cached.set(key, record);
+          cacheChanged = true;
           if (!missingFollowers && !missingFollowing && matches(profile, run.settings)) {
             scan.profiles.set(key, {
               handle: profile.handle, name: profile.name, bio: profile.bio, bioChecked: profile.bioChecked, avatarUrl: profile.avatarUrl,
@@ -412,8 +389,8 @@
           }
         }
         if (cacheChanged) await chrome.storage.local.set({ [storageKey]: [...cached.values()] });
-        status.message = `Scanning… ${status.scanned} new profiles checked; ${status.reused} cached profiles reused${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}${status.unavailableBios ? `; ${status.unavailableBios} bios unavailable` : ""}.`;
-        if (run.stopped || status.scanned + status.reused >= run.settings.scanLimit) break;
+        status.message = `Scanning… ${status.scanned} new profiles checked; ${status.skippedCached} cached profiles skipped${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}${status.unavailableBios ? `; ${status.unavailableBios} bios unavailable` : ""}.`;
+        if (run.stopped || status.scanned >= run.settings.scanLimit) break;
         window.scrollBy({ top: Math.max(600, window.innerHeight * .8), behavior: "auto" });
         await sleep(900);
         if (!fresh.length) idle++;
@@ -421,13 +398,15 @@
       }
       scan.complete = true;
       status.phase = "ready";
+      const scanSummary = `${status.scanned} new profile${status.scanned === 1 ? "" : "s"} checked; ${status.skippedCached} cached skipped.`;
       status.message = run.stopped ? "Scan stopped. Review the profiles found so far." :
-        status.scanned + status.reused > 0 && status.unavailableCounts === status.scanned + status.reused ? "Could not read required follower or following counts. Remove those profiles from the cache to retry them." :
+        status.scanned > 0 && status.unavailableCounts === status.scanned ? "Could not read required follower or following counts. Remove those profiles from the cache to retry them." :
         scan.profiles.size === 0 && status.unavailableBios > 0 && (run.settings.bioMode !== "any" || run.settings.bioInclude || run.settings.bioExclude) ? "Could not read bios for some profiles. Try scanning the Following page again." :
-        scan.profiles.size === 0 && status.scanned + status.reused > 0 ? "No profiles matched these filters. Adjust filters and scan again." :
-        status.scanned + status.reused >= run.settings.scanLimit ? "Scan limit reached. Review and select profiles." :
-        status.scanned + status.reused === 0 ? "No profiles found on this Following page." :
+        scan.profiles.size === 0 && status.scanned > 0 ? "No new profiles matched these filters. Adjust filters and scan again." :
+        status.scanned >= run.settings.scanLimit ? "Scan limit reached. Review and select profiles." :
+        status.scanned === 0 ? "No new profiles found on this Following page." :
         "Scan complete. Review and select profiles before unfollowing.";
+      status.message = `${status.message} ${scanSummary}`;
     } catch (error) {
       scan.complete = true;
       status.phase = "ready";
@@ -575,7 +554,7 @@
       const settings = message.settings;
       if (!validSettings(settings)) { reply({ error: "Invalid scan settings." }); return; }
       scan = { path: location.pathname, key: filterKey(settings), profiles: new Map(), selected: new Set(), complete: false, version: 1 };
-      status = { phase: "scanning", unfollowed: 0, historyFailures: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scanning…" };
+      status = { phase: "scanning", unfollowed: 0, historyFailures: 0, scanned: 0, skippedCached: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scanning…" };
       job = { type: "scan", stopped: false, settings, path: location.pathname };
       reply(response(settings));
       void scanPage(job);
@@ -601,7 +580,7 @@
       }
       if (!scan.selected.size) { reply({ error: "Select at least one profile." }); return; }
       job = { type: "unfollow", id: crypto.randomUUID(), stopped: false, settings, path: location.pathname, selected: new Set(scan.selected) };
-      status = { phase: "unfollowing", unfollowed: 0, historyFailures: 0, scanned: status.scanned, reused: status.reused, unavailableCounts: status.unavailableCounts, unavailableBios: status.unavailableBios, target: scan.selected.size, message: "Starting selected profiles…" };
+      status = { phase: "unfollowing", unfollowed: 0, historyFailures: 0, scanned: status.scanned, skippedCached: status.skippedCached, unavailableCounts: status.unavailableCounts, unavailableBios: status.unavailableBios, target: scan.selected.size, message: "Starting selected profiles…" };
       reply(response(settings));
       void runJob(job);
     } else if (message.type === "GET_CACHE") {
