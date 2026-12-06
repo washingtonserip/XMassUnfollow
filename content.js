@@ -14,6 +14,7 @@
   }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const randomIntervalSeconds = () => 1 + Math.floor(Math.random() * 30);
   const isFollowingPage = () => /^\/[A-Za-z0-9_]{1,15}\/following\/?$/.test(location.pathname);
 
   function profileAnchorFromCell(cell) {
@@ -270,7 +271,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion } };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1 } };
   }
 
   function validSettings(settings) {
@@ -279,8 +280,7 @@
       [undefined, "any", "has", "none"].includes(settings.bioMode) &&
       [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax].every(validCount) &&
       (settings.followersMin == null || settings.followersMax == null || settings.followersMin <= settings.followersMax) &&
-      (settings.followingMin == null || settings.followingMax == null || settings.followingMin <= settings.followingMax) &&
-      Number.isInteger(settings.delay) && settings.delay >= 2 && settings.delay <= 60;
+      (settings.followingMin == null || settings.followingMax == null || settings.followingMin <= settings.followingMax);
   }
 
   function update(message) {
@@ -492,6 +492,7 @@
   async function runJob(run) {
     const seen = new Set();
     let emptyScrolls = 0;
+    let waitBeforeNext = false;
     try {
       window.scrollTo({ top: 0, behavior: "auto" });
       await sleep(900);
@@ -508,9 +509,20 @@
           const scannedProfile = scan.profiles.get(key);
           if (!scannedProfile || !matches({ ...scannedProfile, cell: profile.cell,
             verified: profile.verified, followsYou: profile.followsYou }, run.settings)) continue;
+          if (waitBeforeNext) {
+            const interval = randomIntervalSeconds();
+            for (let remaining = interval; remaining > 0 && !run.stopped; remaining--) {
+              if (location.pathname !== run.path) throw new Error("Page changed. Stopped.");
+              update(`Waiting ${remaining}s before @${profile.handle}…`);
+              for (let tick = 0; tick < 10 && !run.stopped; tick++) await sleep(100);
+            }
+            waitBeforeNext = false;
+            if (run.stopped) break;
+          }
           update(`Checking @${profile.handle}…`);
           if (await unfollow(profile, run)) {
             status.unfollowed++;
+            waitBeforeNext = true;
             update(`Unfollowed @${profile.handle}.`);
             let historyError = null;
             for (let attempt = 0; attempt < 3; attempt++) {
@@ -530,9 +542,6 @@
             if (historyError) {
               status.historyFailures++;
               logIssue("warning", `Unfollowed @${profile.handle}, but history could not be saved: ${historyError.message}`, `@${profile.handle}`);
-            }
-            if (status.unfollowed < run.selected.size) {
-              for (let i = 0; i < run.settings.delay * 10 && !run.stopped; i++) await sleep(100);
             }
           }
         }
@@ -564,7 +573,7 @@
       if (!isFollowingPage()) { reply({ error: "Open a profile’s Following page first." }); return; }
       if (job || cacheBusy) { reply({ error: "A scan or cache update is already in progress." }); return; }
       const settings = message.settings;
-      if (!validSettings(settings)) { reply({ error: "Invalid scan limit or pause." }); return; }
+      if (!validSettings(settings)) { reply({ error: "Invalid scan settings." }); return; }
       scan = { path: location.pathname, key: filterKey(settings), profiles: new Map(), selected: new Set(), complete: false, version: 1 };
       status = { phase: "scanning", unfollowed: 0, historyFailures: 0, scanned: 0, reused: 0, unavailableCounts: 0, unavailableBios: 0, target: 0, message: "Scanning…" };
       job = { type: "scan", stopped: false, settings, path: location.pathname };

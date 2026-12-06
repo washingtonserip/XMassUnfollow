@@ -18,13 +18,14 @@ test("popup and full page share the same complete settings record", () => {
   }]));
   const root = { getElementById: (id) => elements[id] };
   const record = {
-    scanLimit: 25, delay: 4, include: "writer", exclude: "bot",
+    scanLimit: 25, include: "writer", exclude: "bot",
     bioMode: "has", bioInclude: "music", bioExclude: "crypto",
     followersMin: 100, followersMax: 5000, followingMin: null, followingMax: 300,
     skipVerified: true, skipFollowers: false
   };
   api.applyForm(record, root);
   assert.deepEqual(JSON.parse(JSON.stringify(api.readForm(root))), record);
+  assert.equal(api.fields.includes("delay"), false);
 });
 
 test("legacy scan limit and empty optional counts load correctly", () => {
