@@ -89,13 +89,14 @@ function render(result) {
   const historyReady = result.capabilities?.unfollowHistory === 1;
   const bioReaderReady = result.capabilities?.bioReadVersion === 2;
   const timingReady = result.capabilities?.randomInterval === 1;
+  const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
   currentScan = scan;
   const running = ["scanning", "unfollowing", "enriching"].includes(status.phase);
   for (const id of XMassSettings.fields) $(id).disabled = running;
   updateBioFields(running);
   $("scanButton").hidden = running;
-  $("scanButton").disabled = running || tabId === null || !bioReaderReady || !timingReady || !newScanReady;
+  $("scanButton").disabled = running || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
   $("stopButton").hidden = !running;
   $("stopButton").textContent = status.phase === "unfollowing" ? "Stop unfollow" : status.phase === "enriching" ? "Stop loading" : "Stop scan";
   $("scanStatus").textContent = status.message;
@@ -110,7 +111,7 @@ function render(result) {
     const selected = scan.profiles.filter((profile) => profile.selected).length;
     $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
     $("startButton").hidden = scan.profiles.length === 0;
-    $("startButton").disabled = selected === 0 || !historyReady || !bioReaderReady || !timingReady || !newScanReady;
+    $("startButton").disabled = selected === 0 || !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
     $("confirmText").textContent = `Unfollow ${selected} selected profile${selected === 1 ? "" : "s"}? Keep the X tab active while it runs.`;
   } else {
     renderedVersion = -1;
@@ -133,6 +134,7 @@ function render(result) {
     $("scanResult").textContent = "";
   }
   if (!timingReady) $("scanResult").textContent = "Refresh the X tab to load automatic intervals.";
+  else if (!longBreakReady) $("scanResult").textContent = "Refresh the X tab to load the 15-minute breaks.";
   else if (!bioReaderReady) $("scanResult").textContent = "Refresh the X tab to load the updated bio reader.";
   else if (!newScanReady) $("scanResult").textContent = "Refresh the X tab to scan only new profiles.";
   else if (!historyReady) $("scanResult").textContent = "Refresh the X tab, then scan again before unfollowing.";
@@ -267,6 +269,7 @@ $("confirmUnfollowButton").addEventListener("click", async () => {
     }
     const linked = await send("GET_STATUS", { settings });
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
+    if (linked.capabilities?.longBreak !== 1) throw new Error("Refresh the X Following tab to load the 15-minute breaks, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");

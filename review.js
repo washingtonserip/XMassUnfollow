@@ -380,6 +380,7 @@ function render(result) {
   const historyReady = result.capabilities?.unfollowHistory === 1;
   const bioReaderReady = result.capabilities?.bioReadVersion === 2;
   const timingReady = result.capabilities?.randomInterval === 1;
+  const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
   const running = status.phase === "scanning" || status.phase === "unfollowing" || status.phase === "enriching";
   $("scanButton").hidden = running;
@@ -387,14 +388,14 @@ function render(result) {
   $("stopButton").hidden = !running;
   for (const id of fields) $(id).disabled = running;
   updateBioFields(running);
-  $("scanButton").disabled = tabId === null || !bioReaderReady || !timingReady || !newScanReady;
+  $("scanButton").disabled = tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
   const reviewReady = scan.valid && scan.complete;
   $("review").hidden = !reviewReady;
   if (reviewReady) {
     renderProfiles(scan);
     const selected = scan.profiles.filter((p) => p.selected).length;
     $("selectedCount").textContent = `${selected} of ${scan.profiles.length} selected`;
-    $("startButton").disabled = running || status.phase === "done" || selected === 0 || !historyReady || !bioReaderReady || !timingReady || !newScanReady;
+    $("startButton").disabled = running || status.phase === "done" || selected === 0 || !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady;
   } else {
     renderedVersion = -1;
     $("startButton").disabled = true;
@@ -405,6 +406,7 @@ function render(result) {
     scan.complete ? `${scan.profiles.length} matching profiles found (${scanCounts}). Review the list below.` :
     `${scan.profiles.length} matching profiles found so far (${scanCounts}).`;
   $("progress").textContent = !timingReady ? "Refresh the X Following tab to load automatic intervals, then scan again." :
+    !longBreakReady ? "Refresh the X Following tab to load the 15-minute breaks, then scan again." :
     !bioReaderReady ? "Refresh the X Following tab to load the updated bio reader, then scan again." :
     !newScanReady ? "Refresh the X Following tab to scan only new profiles." :
     !historyReady ? "Refresh the X Following tab, then scan again to enable unfollow history." :
@@ -651,6 +653,7 @@ $("settingsForm").addEventListener("submit", async (event) => {
     await chrome.storage.local.set({ settings });
     const linked = await send("GET_STATUS", { settings });
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
+    if (linked.capabilities?.longBreak !== 1) throw new Error("Refresh the X Following tab to load the 15-minute breaks, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
