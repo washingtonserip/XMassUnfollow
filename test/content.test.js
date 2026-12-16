@@ -464,3 +464,18 @@ test("matches Portuguese confirmation dialog buttons", async () => {
   });
   assert.equal(await api.waitForConfirmation("moicanoufc", { stopped: false }, "Renato Moicano"), confirmButton);
 });
+
+
+test("custom intervals and batch breaks drive the delay plan and reject invalid settings", () => {
+  const document = { body: {}, querySelectorAll: () => [] };
+  const settings = { scanLimit: 50, intervalMin: 5, intervalMax: 10, breakMinutes: 2, breakAfter: 4 };
+  const api = loadContent(document, {}, () => 0);
+  assert.equal(api.randomIntervalSeconds(settings), 5);
+  assert.equal(loadContent(document, {}, () => 0.999999).randomIntervalSeconds(settings), 10);
+  assert.deepEqual(Array.from(api.delayPlan(3, settings), (delay) => delay.seconds), [5]);
+  assert.deepEqual(Array.from(api.delayPlan(4, settings), (delay) => delay.seconds), [120, 5]);
+  assert.equal(api.validSettings(settings), true);
+  for (const change of [{ intervalMin: 11 }, { intervalMax: NaN }, { breakAfter: 0 }, { breakMinutes: -1 }, { intervalMin: 1.5 }]) {
+    assert.equal(api.validSettings({ ...settings, ...change }), false);
+  }
+});

@@ -60,13 +60,14 @@ function showNotice(message, error = false, level = "error") {
 function showView(view) {
   activeView = view;
   for (const [name, tab, panel] of [["scan", "scanTab", "scanPanel"], ["cache", "cacheTab", "cachePanel"],
-    ["history", "historyTab", "historyPanel"], ["debug", "debugTab", "debugPanel"]]) {
+    ["history", "historyTab", "historyPanel"], ["debug", "debugTab", "debugPanel"], ["config", "configTab", "configPanel"]]) {
     const selected = name === view;
     $(tab).setAttribute("aria-selected", String(selected));
     $(tab).tabIndex = selected ? 0 : -1;
     $(panel).hidden = !selected;
   }
-  if (view === "cache") void refreshCache();
+  if (view === "config") { showNotice(""); if (tabId !== null) void refresh(); }
+  else if (view === "cache") void refreshCache();
   else if (view === "history") {
     if (tabId === null) showNotice("");
     void refreshHistory();
@@ -380,7 +381,7 @@ function render(result) {
   const { status, scan } = result;
   const historyReady = result.capabilities?.unfollowHistory === 1;
   const bioReaderReady = result.capabilities?.bioReadVersion === 2;
-  const timingReady = result.capabilities?.randomInterval === 1;
+  const timingReady = result.capabilities?.randomInterval === 1 && result.capabilities?.configurableTiming === 1;
   const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
   const pauseReady = result.capabilities?.pauseResume === 1;
@@ -397,7 +398,7 @@ function render(result) {
   $("stopButton").textContent = paused ? "End run" :
     ["unfollowing", "pausing"].includes(status.phase) ? "Pause unfollow" :
     status.phase === "enriching" ? "Stop loading" : "Stop scan";
-  for (const id of fields) $(id).disabled = locked;
+  for (const id of fields) $(id).disabled = locked && !$(id).closest("#configPanel");
   updateBioFields(locked);
   $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady || !structuralReady;
   const reviewReady = scan.valid && scan.complete;
@@ -473,7 +474,7 @@ async function init() {
     $("xTabButton").disabled = false;
     await refresh();
     polling = setInterval(() => {
-      if (activeView === "scan") void refresh();
+      if (activeView === "scan" || activeView === "config") void refresh();
       else if (cacheBusy) void refreshCache();
     }, 1000);
   } else {
@@ -482,7 +483,7 @@ async function init() {
   }
 }
 
-const views = [["scanTab", "scan"], ["cacheTab", "cache"], ["historyTab", "history"], ["debugTab", "debug"]];
+const views = [["scanTab", "scan"], ["cacheTab", "cache"], ["historyTab", "history"], ["debugTab", "debug"], ["configTab", "config"]];
 for (const [id, view] of views) {
   $(id).addEventListener("click", () => showView(view));
   $(id).addEventListener("keydown", (event) => {
@@ -501,7 +502,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     XMassSettings.applyForm(changes.settings.newValue);
     updateBioFields($("scanLimit").disabled);
     updateFilterBadges();
-    if (activeView === "scan" && tabId !== null) void refresh();
+    if ((activeView === "scan" || activeView === "config") && tabId !== null) void refresh();
   }
   if (changes[debugKey]) {
     debugEntries = Array.isArray(changes[debugKey].newValue) ? changes[debugKey].newValue : [];
@@ -596,13 +597,28 @@ $("xTabButton").addEventListener("click", async () => {
   }
 });
 
-$("settingsForm").addEventListener("input", async () => {
+async function saveSettings() {
   updateBioFields();
   updateFilterBadges();
+  $("configStatus").textContent = "Changes not saved.";
   if (!$("settingsForm").checkValidity()) return;
-  await chrome.storage.local.set({ settings: settingsFromForm() });
-  if (tabId !== null) refresh();
-});
+  const settings = settingsFromForm();
+  const error = countRangeError(settings);
+  if (error) { $("configStatus").textContent = error; showNotice(error, true, "warning"); return; }
+  try {
+    await chrome.storage.local.set({ settings });
+    $("configStatus").textContent = ["scanning", "unfollowing", "enriching", "pausing", "paused", "stopping"].includes(currentStatus?.phase)
+      ? "Saved for the next run. The current run keeps its original settings."
+      : "All settings saved.";
+    showNotice("");
+    if (tabId !== null) await refresh();
+  } catch (error) { showNotice(`Could not save settings: ${error.message}`, true); }
+}
+$("settingsForm").addEventListener("input", saveSettings);
+$("configPanel").addEventListener("input", saveSettings);
+$("configPanel").addEventListener("invalid", (event) => {
+  $("configStatus").textContent = event.target.validationMessage;
+}, true);
 
 $("settingsForm").addEventListener("invalid", (event) => {
   const group = event.target.closest(".filter-group");
@@ -612,6 +628,7 @@ $("settingsForm").addEventListener("invalid", (event) => {
 $("scanButton").addEventListener("click", async () => {
   const settings = settingsFromForm();
   if (!$("settingsForm").checkValidity()) {
+    showView("config");
     $("settingsForm").reportValidity();
     return;
   }
@@ -693,6 +710,7 @@ $("settingsForm").addEventListener("submit", async (event) => {
   try {
     await chrome.storage.local.set({ settings });
     const linked = await send("GET_STATUS", { settings });
+    if (linked.capabilities?.configurableTiming !== 1) throw new Error("Refresh the X Following tab to load configurable timing, then scan again.");
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
     if (linked.capabilities?.longBreak !== 1) throw new Error("Refresh the X Following tab to load the 15-minute breaks, then scan again.");
     if (linked.capabilities?.pauseResume !== 1) throw new Error("Refresh the X Following tab to enable pause and resume, then scan again.");

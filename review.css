@@ -141,3 +141,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .footnote { font-size: 11px; line-height: 1.45; color: #718088; margin: 16px 0 0; }
 @media (max-width: 800px) { main { max-width: 660px; } #settingsForm { grid-template-columns: 1fr; } }
 @media (max-width: 540px) { main { padding: 22px 16px 40px; } header { flex-wrap: wrap; } .tab-link { margin-left: 53px; } .settings-column, .results-column, .cache-panel, .history-panel, .debug-panel { padding: 18px; } .cache-heading, .history-heading, .debug-heading { flex-wrap: wrap; } .cache-actions { justify-content: flex-start; } .cache-item { gap: 9px; padding: 12px 10px; } .cache-item .profile-avatar { width: 36px; height: 36px; } .history-item { flex-wrap: wrap; gap: 9px; padding: 12px 10px; } .history-item .profile-avatar { width: 36px; height: 36px; } .history-item time { flex-basis: calc(100% - 45px); margin-left: 45px; } .debug-item-top time { width: 100%; margin-left: 0; } }
+
+.config-panel { padding: 24px; border: 1px solid #dce4e6; border-radius: 12px; background: white; }
+.config-panel h2 { margin: 0 0 8px; font-size: 18px; }
+.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 32px; margin: 20px 0; }
+.config-grid h3 { font-size: 14px; }
+.config-panel .number-wrap input { width: 80px; }

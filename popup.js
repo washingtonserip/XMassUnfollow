@@ -89,7 +89,7 @@ function render(result) {
   const { status, scan } = result;
   const historyReady = result.capabilities?.unfollowHistory === 1;
   const bioReaderReady = result.capabilities?.bioReadVersion === 2;
-  const timingReady = result.capabilities?.randomInterval === 1;
+  const timingReady = result.capabilities?.randomInterval === 1 && result.capabilities?.configurableTiming === 1;
   const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
   const pauseReady = result.capabilities?.pauseResume === 1;
@@ -299,6 +299,7 @@ $("confirmUnfollowButton").addEventListener("click", async () => {
       throw new Error("Return to the X Following tab and reopen the popup before unfollowing.");
     }
     const linked = await send("GET_STATUS", { settings });
+    if (linked.capabilities?.configurableTiming !== 1) throw new Error("Refresh the X Following tab to load configurable timing, then scan again.");
     if (linked.capabilities?.randomInterval !== 1) throw new Error("Refresh the X Following tab to load automatic intervals, then scan again.");
     if (linked.capabilities?.longBreak !== 1) throw new Error("Refresh the X Following tab to load the 15-minute breaks, then scan again.");
     if (linked.capabilities?.pauseResume !== 1) throw new Error("Refresh the X Following tab to enable pause and resume, then scan again.");

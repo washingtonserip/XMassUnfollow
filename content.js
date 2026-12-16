@@ -48,12 +48,14 @@
   }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const randomIntervalSeconds = () => 1 + Math.floor(Math.random() * 30);
-  const breakAfterUnfollows = 30;
-  const longBreakSeconds = 15 * 60;
-  const delayPlan = (completed) => [
-    ...(completed > 0 && completed % breakAfterUnfollows === 0 ? [{ kind: "break", seconds: longBreakSeconds }] : []),
-    { kind: "random", seconds: randomIntervalSeconds() }
+  const randomIntervalSeconds = (settings = {}) => {
+    const min = settings.intervalMin ?? 1;
+    const max = settings.intervalMax ?? 30;
+    return min + Math.floor(Math.random() * (max - min + 1));
+  };
+  const delayPlan = (completed, settings = {}) => [
+    ...(completed > 0 && completed % (settings.breakAfter ?? 30) === 0 ? [{ kind: "break", seconds: (settings.breakMinutes ?? 15) * 60 }] : []),
+    { kind: "random", seconds: randomIntervalSeconds(settings) }
   ];
   const isFollowingPage = () => /^\/[A-Za-z0-9_]{1,15}\/following\/?$/.test(location.pathname);
 
@@ -83,7 +85,7 @@
       if (delay.kind === "break") {
         const minutes = Math.floor(remaining / 60);
         const seconds = String(remaining % 60).padStart(2, "0");
-        update(`15-minute break after ${completed} unfollows (${minutes}:${seconds} remaining)…`);
+        update(`${delay.seconds / 60}-minute break after ${completed} unfollows (${minutes}:${seconds} remaining)…`);
       } else {
         update(`Waiting ${remaining}s before @${handle}…`);
       }
@@ -451,12 +453,15 @@
   }
 
   function response(settings) {
-    return { isFollowing: isFollowingPage(), status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1, structuralCells: 1 } };
+    return { isFollowing: isFollowingPage(), status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, configurableTiming: 1, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1, structuralCells: 1 } };
   }
 
   function validSettings(settings) {
     const validCount = (value) => value == null || (Number.isSafeInteger(value) && value >= 0);
-    return settings && Number.isInteger(settings.scanLimit) && settings.scanLimit >= 1 && settings.scanLimit <= 500 &&
+    const timing = { intervalMin: 1, intervalMax: 30, breakMinutes: 15, breakAfter: 30, ...settings };
+    const validTiming = ["intervalMin", "intervalMax", "breakMinutes", "breakAfter"].every((id) =>
+      Number.isSafeInteger(timing[id]) && timing[id] >= 1 && timing[id] <= (id === "breakAfter" ? 5000 : 3600)) && timing.intervalMin <= timing.intervalMax;
+    return settings && validTiming && Number.isInteger(settings.scanLimit) && settings.scanLimit >= 1 && settings.scanLimit <= 500 &&
       [undefined, "any", "has", "none"].includes(settings.bioMode) &&
       [settings.followersMin, settings.followersMax, settings.followingMin, settings.followingMax].every(validCount) &&
       (settings.followersMin == null || settings.followersMax == null || settings.followersMin <= settings.followersMax) &&
@@ -718,7 +723,7 @@
           if (!scannedProfile || !matches({ ...scannedProfile, cell: profile.cell,
             verified: profile.verified, followsYou: profile.followsYou }, run.settings)) continue;
           if (waitBeforeNext) {
-            for (const delay of delayPlan(status.unfollowed)) {
+            for (const delay of delayPlan(status.unfollowed, run.settings)) {
               await waitForDelay(run, profile.handle, delay, status.unfollowed);
               if (run.stopped) break;
             }

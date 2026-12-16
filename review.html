@@ -21,6 +21,7 @@
         <button id="scanTab" type="button" role="tab" aria-controls="scanPanel" aria-selected="true" tabindex="0">Scan &amp; review</button>
         <button id="cacheTab" type="button" role="tab" aria-controls="cachePanel" aria-selected="false" tabindex="-1">Cache</button>
         <button id="historyTab" type="button" role="tab" aria-controls="historyPanel" aria-selected="false" tabindex="-1">History</button>
+        <button id="configTab" type="button" role="tab" aria-controls="configPanel" aria-selected="false" tabindex="-1">Config</button>
         <button id="debugTab" type="button" role="tab" aria-controls="debugPanel" aria-selected="false" tabindex="-1">Debug</button>
       </nav>
       <div id="pageNotice" class="notice" role="status"></div>
@@ -29,11 +30,7 @@
       <form id="settingsForm">
         <section class="settings-column" aria-labelledby="settingsHeading">
         <h2 id="settingsHeading" class="panel-title">Scan setup</h2>
-        <div class="field-row">
-          <label for="scanLimit">Scan up to</label>
-          <div class="number-wrap"><input id="scanLimit" type="number" min="1" max="500" value="20" required /><span>new profiles</span></div>
-        </div>
-
+        <p class="cache-note">Set the scan limit and unfollow timing in the Config tab.</p>
         <div class="section-title">Filters</div>
         <details class="filter-group" id="identityGroup">
           <summary>Name &amp; handle <span class="filter-badge" id="identityBadge" hidden></span></summary>
@@ -118,6 +115,24 @@
 
       <p class="footnote">This review tab is linked to the X Following tab you opened it from. Keep both tabs open while it runs.</p>
       </div>
+
+      <section id="configPanel" class="view-panel config-panel" role="tabpanel" aria-labelledby="configTab" hidden>
+        <h2>Configuration</h2>
+        <p class="cache-note">Saved automatically on this device and shared with the popup. Changes made during a run apply to the next run. The current run keeps its original settings.</p>
+        <div class="config-grid">
+        <section><h3>Scanning</h3>        <div class="field-row">
+          <label for="scanLimit">Scan up to</label>
+          <div class="number-wrap"><input form="settingsForm" id="scanLimit" type="number" min="1" max="500" value="20" required /><span>new profiles</span></div>
+        </div>
+
+<p class="cache-note">Cached profiles do not count toward this limit.</p></section>
+        <section><h3>Unfollow timing</h3><p class="cache-note">A random interval between confirmed unfollows, plus a break after each batch.</p>
+<div class="field-row"><label for="intervalMin">Minimum interval</label><div class="number-wrap"><input form="settingsForm" id="intervalMin" type="number" min="1" max="3600" step="1" value="1" required /><span>seconds</span></div></div>
+<div class="field-row"><label for="intervalMax">Maximum interval</label><div class="number-wrap"><input form="settingsForm" id="intervalMax" type="number" min="1" max="3600" step="1" value="30" required /><span>seconds</span></div></div>
+<div class="field-row"><label for="breakMinutes">Break duration</label><div class="number-wrap"><input form="settingsForm" id="breakMinutes" type="number" min="1" max="3600" step="1" value="15" required /><span>minutes</span></div></div>
+<div class="field-row"><label for="breakAfter">Break after</label><div class="number-wrap"><input form="settingsForm" id="breakAfter" type="number" min="1" max="5000" step="1" value="30" required /><span>unfollows</span></div></div>
+        </section></div><p id="configStatus" class="cache-note" role="status" aria-live="polite"></p>
+      </section>
 
       <section id="cachePanel" class="view-panel cache-panel" role="tabpanel" aria-labelledby="cacheTab" hidden>
         <div class="cache-heading">
