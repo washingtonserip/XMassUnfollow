@@ -10,6 +10,32 @@
   ]);
   const confirmationDialogSelector = '[data-testid="confirmationSheetDialog"], [role="dialog"], [role="alertdialog"], [data-slot*="dialog"]';
   const bioReadVersion = 2;
+  // X UI strings in English and Portuguese (pt-BR). Keep both languages in sync.
+  const labels = {
+    following: ["Following", "Seguindo"],
+    unfollow: ["Unfollow", "Deixar de seguir"],
+    follow: ["Follow", "Follow back", "Pending", "Requested", "Seguir", "Seguir de volta", "Pendente", "Solicitado"],
+    followsYou: ["Follows you", "Segue você"],
+    interface: ["Verified", "Subscribe", "Verificado", "Conta verificada", "Assinar", "Inscrever-se"],
+    followedBy: ["Followed by", "Seguido por", "Seguida por"],
+    counts: ["Following", "Followers", "Seguindo", "Seguidores"],
+    confirm: ["Unfollow", "Confirm", "Deixar de seguir", "Confirmar"],
+    cancel: ["Cancel", "Close", "Cancelar", "Fechar"]
+  };
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const anyOf = (words) => words.map(escapeRegExp).join("|");
+  const exactLabel = (words) => new RegExp(`^(?:${anyOf(words)})$`, "iu");
+  const followingTextPattern = exactLabel([...labels.following, ...labels.unfollow]);
+  const followingAriaPattern = new RegExp(`^(?:${anyOf([...labels.following, ...labels.unfollow])})\\s+@`, "iu");
+  const followTextPattern = exactLabel(labels.follow);
+  const followAriaPattern = new RegExp(`^(?:${anyOf(labels.follow)})\\s+@`, "iu");
+  const followsYouPattern = exactLabel(labels.followsYou);
+  const interfaceLabelPattern = exactLabel([...labels.following, ...labels.follow, ...labels.followsYou, ...labels.interface]);
+  const followedByPattern = new RegExp(`^(?:${anyOf(labels.followedBy)})\\b`, "iu");
+  const countLinePattern = new RegExp(`^[\\d.,]+\\s*(?:[kmb]|mil|mi|bi|万|億)?\\s*(?:${anyOf(labels.counts)})$`, "iu");
+  const confirmPattern = exactLabel(labels.confirm);
+  const cancelPattern = exactLabel(labels.cancel);
+  const isInterfaceLabel = (line) => interfaceLabelPattern.test(line) || followedByPattern.test(line);
   let job = null;
   let cacheBusy = false;
   let scan = null;
@@ -102,7 +128,7 @@
     const testId = button.getAttribute?.("data-testid") || "";
     const text = (button.textContent || "").trim();
     const aria = (button.getAttribute?.("aria-label") || "").trim();
-    return testId.endsWith("-unfollow") || text === "Following" || /^(Following|Unfollow)\s+@/i.test(aria);
+    return testId.endsWith("-unfollow") || followingTextPattern.test(text) || followingAriaPattern.test(aria);
   }
 
   function isFollowActionButton(button) {
@@ -110,8 +136,7 @@
     const text = (button.textContent || "").trim();
     const aria = (button.getAttribute?.("aria-label") || "").trim();
     return isFollowingButton(button) || testId.endsWith("-follow") ||
-      /^(Follow|Follow back|Pending|Requested)$/i.test(text) ||
-      /^Follow\s+@/i.test(aria);
+      followTextPattern.test(text) || followAriaPattern.test(aria);
   }
 
   function userCells() {
@@ -189,7 +214,6 @@
     const handle = anchorHandle(anchor) || new URL(anchor.href, location.origin).pathname.split("/")[1];
     const lines = (cell.innerText || "").split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
     const handleLabel = `@${handle}`.toLowerCase();
-    const isInterfaceLabel = (line) => /^(following|follow|follows you|verified|subscribe)$/i.test(line) || /^followed by\b/i.test(line);
     const handleIndex = lines.findIndex((line) => {
       const lower = line.toLowerCase();
       return lower.startsWith(handleLabel) && (lower.length === handleLabel.length || !/[a-z0-9_]/i.test(lower[handleLabel.length]));
@@ -217,11 +241,11 @@
     });
     const bio = explicitBioText || visibleBio || (bioNode?.innerText || bioNode?.textContent || "").replace(/\s+/g, " ").trim();
     const verified = Boolean(
-      cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"], [aria-label*="Verified" i], svg[aria-label*="verified" i]') ||
-      [...(cell.querySelectorAll("svg title") || [])].some((title) => /verified/i.test(title.textContent || ""))
+      cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"], [aria-label*="Verified" i], [aria-label*="verificad" i], svg[aria-label*="verified" i]') ||
+      [...(cell.querySelectorAll("svg title") || [])].some((title) => /verified|verificad/i.test(title.textContent || ""))
     );
-    const followsYou = [...(cell.querySelectorAll("span, div") || [])].some((el) => (el.textContent || "").trim() === "Follows you") ||
-      lines.some((line) => line === "Follows you");
+    const followsYou = [...(cell.querySelectorAll("span, div") || [])].some((el) => followsYouPattern.test((el.textContent || "").trim())) ||
+      lines.some((line) => followsYouPattern.test(line));
     return { handle, name, bio, bioChecked: Boolean(bio), avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
   }
 
@@ -233,8 +257,7 @@
     const handleLabel = `@${handle}`.toLowerCase();
     const handleIndex = lines.findIndex((line) => line.toLowerCase() === handleLabel);
     if (handleIndex < 0) return "";
-    const isMeta = (line) => /^(following|follow|follows you|verified|subscribe)$/i.test(line) ||
-      /^followed by\b/i.test(line) || /^[\d.,]+\s*(?:[kmb]|mil|mi|bi|万|億)?\s*(following|followers)$/i.test(line);
+    const isMeta = (line) => isInterfaceLabel(line) || countLinePattern.test(line);
     return lines.slice(handleIndex + 1).filter((line) => !isMeta(line)).join(" ");
   }
 
@@ -448,14 +471,14 @@
     if (!dialog) return null;
     return dialog.querySelector('[data-testid="confirmationSheetConfirm"]') ||
       [...dialog.querySelectorAll('button, [role="button"]')]
-        .find((button) => /^(unfollow|confirm)$/i.test((button.textContent || "").trim()));
+        .find((button) => confirmPattern.test((button.textContent || "").trim()));
   }
 
   function cancelConfirmationButton(dialog) {
     if (!dialog) return null;
     return dialog.querySelector('[data-testid="confirmationSheetCancel"]') ||
       [...dialog.querySelectorAll('button, [role="button"]')]
-        .find((button) => /^(cancel|close)$/i.test((button.textContent || "").trim()));
+        .find((button) => cancelPattern.test((button.textContent || "").trim()));
   }
 
   async function waitForConfirmation(handle, run, name = "") {
@@ -465,7 +488,8 @@
       if (run.stopped) return null;
       const dialog = [...document.querySelectorAll(confirmationDialogSelector)].find((item) => {
         const text = (item.textContent || "").toLowerCase();
-        return text.includes(lowerHandle) || (lowerName.length >= 2 && text.includes(`unfollow ${lowerName}`));
+        return text.includes(lowerHandle) || (lowerName.length >= 2 &&
+          labels.unfollow.some((word) => text.includes(`${word.toLowerCase()} ${lowerName}`)));
       });
       const button = confirmationButton(dialog);
       if (button) return button;
