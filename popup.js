@@ -93,6 +93,7 @@ function render(result) {
   const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
   const pauseReady = result.capabilities?.pauseResume === 1;
+  const structuralReady = result.capabilities?.structuralCells === 1;
   currentScan = scan;
   currentStatus = status;
   const paused = status.phase === "paused";
@@ -102,7 +103,7 @@ function render(result) {
   for (const id of XMassSettings.fields) $(id).disabled = locked;
   updateBioFields(locked);
   $("scanButton").hidden = locked;
-  $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
+  $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady || !structuralReady;
   $("stopButton").hidden = !locked;
   $("stopButton").disabled = pausing || status.phase === "stopping";
   $("stopButton").textContent = paused ? "End run" :
@@ -126,7 +127,7 @@ function render(result) {
     $("startButton").hidden = scan.profiles.length === 0;
     $("startButton").textContent = paused ? "Resume unfollow" : "Unfollow selected";
     $("startButton").disabled = (paused ? status.unfollowed >= status.target : selected === 0) ||
-      !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
+      !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady || !structuralReady;
     $("confirmText").textContent = `Unfollow ${selected} selected profile${selected === 1 ? "" : "s"}? Keep the X tab active while it runs.`;
   } else {
     renderedVersion = -1;
@@ -153,6 +154,7 @@ function render(result) {
   else if (!pauseReady) $("scanResult").textContent = "Refresh the X tab to enable pause and resume.";
   else if (!bioReaderReady) $("scanResult").textContent = "Refresh the X tab to load the updated bio reader.";
   else if (!newScanReady) $("scanResult").textContent = "Refresh the X tab to scan only new profiles.";
+  else if (!structuralReady) $("scanResult").textContent = "Refresh the X tab to load updated profile detection.";
   else if (!historyReady) $("scanResult").textContent = "Refresh the X tab, then scan again before unfollowing.";
 }
 
@@ -302,6 +304,7 @@ $("confirmUnfollowButton").addEventListener("click", async () => {
     if (linked.capabilities?.pauseResume !== 1) throw new Error("Refresh the X Following tab to enable pause and resume, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
+    if (linked.capabilities?.structuralCells !== 1) throw new Error("Refresh the X Following tab, then scan again with updated profile detection.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
     const result = await send("START", { settings });
     if (result.error) throw new Error(result.error);

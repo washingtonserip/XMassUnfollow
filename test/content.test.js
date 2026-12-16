@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function loadContent(document, storageData = {}, random = Math.random, options = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../content.js"), "utf8")
-    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, needsEnrichment, matches, randomIntervalSeconds, delayPlan, waitForDelay, validSettings, setRun(run, values) { job = run; status = { ...status, ...values }; }, setUnfollow(implementation) { unfollow = implementation; } }; })();");
+    .replace(/\}\)\(\);\s*$/, "globalThis.testApi = { profileFromCell, readHoverBio, cacheRecord, cachedEntries, needsEnrichment, matches, randomIntervalSeconds, delayPlan, waitForDelay, validSettings, userCells, waitForConfirmation, setRun(run, values) { job = run; status = { ...status, ...values }; }, setUnfollow(implementation) { unfollow = implementation; } }; })();");
   const testMath = Object.create(Math);
   testMath.random = random;
   let listener;
@@ -275,4 +275,169 @@ test("scan limit counts only new profiles and scrolls past cached profiles", asy
   assert.equal(result.status.skippedCached, 3);
   assert.equal(result.scan.profiles.length, 0);
   assert.match(result.status.message, /No new profiles found/);
+});
+
+function makeDomNode(tagName, props = {}, children = []) {
+  const node = {
+    tagName: tagName.toUpperCase(),
+    parentElement: null,
+    children: [],
+    getAttribute: (name) => props.attrs?.[name] ?? null,
+    closest(selector) {
+      const selectors = selector.split(",").map((s) => s.trim());
+      let cur = this;
+      while (cur) {
+        if (selectors.some((sel) => matchesSimpleSelector(cur, sel))) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    },
+    querySelectorAll(selector) {
+      const selectors = selector.split(",").map((s) => s.trim());
+      const hits = [];
+      const visit = (cur) => {
+        for (const child of cur.children) {
+          if (selectors.some((sel) => matchesSimpleSelector(child, sel))) hits.push(child);
+          visit(child);
+        }
+      };
+      visit(this);
+      return hits;
+    },
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    },
+    ...props
+  };
+  for (const child of children) {
+    child.parentElement = node;
+    node.children.push(child);
+  }
+  return node;
+}
+
+function matchesSimpleSelector(node, selector) {
+  if (selector === "button") return node.tagName === "BUTTON";
+  if (selector === '[role="button"]') return node.getAttribute("role") === "button";
+  if (selector === "a[href]") return node.tagName === "A" && typeof node.href === "string";
+  if (selector === 'a[href^="/"]') return node.tagName === "A" && typeof node.href === "string" && node.href.startsWith("/");
+  if (selector === "span") return node.tagName === "SPAN";
+  if (selector === "div") return node.tagName === "DIV";
+  if (selector === "main") return node.tagName === "MAIN";
+  if (selector === "aside") return node.tagName === "ASIDE";
+  if (selector === "nav") return node.tagName === "NAV";
+  if (selector === "header") return node.tagName === "HEADER";
+  if (selector === "footer") return node.tagName === "FOOTER";
+  if (selector === "h1") return node.tagName === "H1";
+  if (selector === "h2") return node.tagName === "H2";
+  if (selector === "svg title") return node.tagName === "TITLE" && node.parentElement?.tagName === "SVG";
+  const attrExact = selector.match(/^\[([a-z-]+)="([^"]+)"\]$/i);
+  if (attrExact) return node.getAttribute(attrExact[1]) === attrExact[2];
+  const attrContains = selector.match(/^\[([a-z-]+)\*="([^"]+)"\]$/i);
+  if (attrContains) return (node.getAttribute(attrContains[1]) || "").includes(attrContains[2]);
+  return false;
+}
+
+test("finds Following rows and filters non-followers when X omits data-testid attributes", async () => {
+  const buildRow = ({ name, handle, followsYou, bio, mention, buttonLabel = "Following" }) => {
+    const bioChildren = mention ? [makeDomNode("a", { href: `https://x.com/${mention}`, textContent: `@${mention}` })] : [];
+    const headerChildren = [
+      makeDomNode("a", { href: `https://x.com/${handle}`, textContent: name, scrollIntoView() {}, dispatchEvent() {} }),
+      makeDomNode("a", { href: `https://x.com/${handle}`, textContent: `@${handle}`, scrollIntoView() {}, dispatchEvent() {} }),
+      ...(followsYou ? [makeDomNode("div", { textContent: "Follows you" })] : [])
+    ];
+    return makeDomNode("div", {
+      innerText: [name, `@${handle}`, ...(followsYou ? ["Follows you"] : []), buttonLabel, ...(bio ? [bio] : [])].join("\n")
+    }, [
+      makeDomNode("div", {}, [
+        makeDomNode("div", {}, headerChildren),
+        makeDomNode("button", { textContent: buttonLabel })
+      ]),
+      ...(bio ? [makeDomNode("div", { textContent: bio }, bioChildren)] : [])
+    ]);
+  };
+
+  const followerRow = buildRow({ name: "Felco", handle: "felco84", followsYou: true, bio: "" });
+  const nonFollowerRow = buildRow({
+    name: "Renato Moicano", handle: "moicanoufc", followsYou: false,
+    bio: "@moneynoicanomma sponsoring: test@example.com", mention: "moneynoicanomma"
+  });
+  const sidebarRow = buildRow({ name: "Sidebar User", handle: "sidebaruser", followsYou: false, bio: "Should be ignored", buttonLabel: "Following" });
+  const aside = makeDomNode("aside", {}, [sidebarRow]);
+  const tabsHeader = makeDomNode("div", {}, [
+    makeDomNode("h2", { textContent: "Washington.ltda" }),
+    makeDomNode("div", { attrs: { role: "tablist" } })
+  ]);
+  const listContainer = makeDomNode("div", {}, [followerRow, nonFollowerRow]);
+  const main = makeDomNode("main", {}, [tabsHeader, listContainer]);
+  const body = makeDomNode("body", {}, [main, aside]);
+  const document = {
+    body,
+    documentElement: makeDomNode("html", {}, [body]),
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
+    querySelector: (selector) => body.querySelector(selector)
+  };
+
+  const api = loadContent(document, {}, Math.random, {
+    window: { innerHeight: 800, scrollY: 0, scrollBy() {} },
+    setTimeout: (callback) => { queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  assert.equal(api.userCells().length, 2);
+
+  const settings = { scanLimit: 15, bioMode: "any", skipFollowers: true };
+  api.send("SCAN", { settings });
+  let result;
+  for (let i = 0; i < 100; i++) {
+    result = api.send("GET_STATUS", { settings });
+    if (result.status.phase === "ready") break;
+    await new Promise(setImmediate);
+  }
+  assert.equal(result.status.phase, "ready");
+  assert.equal(result.status.scanned, 2);
+  assert.deepEqual(Array.from(result.scan.profiles, (p) => p.handle), ["moicanoufc"]);
+  assert.equal(result.scan.profiles[0].bio, "@moneynoicanomma sponsoring: test@example.com");
+});
+
+test("matches XDS confirmation dialog and hover card without legacy data-testid attributes", async () => {
+  const confirmButton = makeDomNode("button", { textContent: "Unfollow" });
+  const dialog = makeDomNode("div", {
+    attrs: { "data-slot": "xds-dialog" },
+    textContent: "Unfollow @moicanoufc? Their posts will no longer show up."
+  }, [confirmButton]);
+  const hoverCard = makeDomNode("div", {
+    attrs: { "data-slot": "xds-hover-card" },
+    innerText: "Renato Moicano\n@moicanoufc\n100 Following\n500 Followers\nUFC lightweight contender"
+  }, [
+    makeDomNode("a", { href: "https://x.com/moicanoufc", textContent: "@moicanoufc" })
+  ]);
+  const anchor = makeDomNode("a", {
+    href: "https://x.com/moicanoufc",
+    textContent: "@moicanoufc",
+    scrollIntoView() {},
+    dispatchEvent() {}
+  });
+  const cell = makeDomNode("div", {}, [anchor]);
+  const body = makeDomNode("body", {}, [cell, dialog, hoverCard]);
+  const document = {
+    body,
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
+    querySelector: (selector) => body.querySelector(selector)
+  };
+  const api = loadContent(document, {}, Math.random, {
+    setTimeout: (callback) => { queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  const foundConfirm = await api.waitForConfirmation("moicanoufc", { stopped: false });
+  assert.equal(foundConfirm, confirmButton);
+  const hoverBio = await api.readHoverBio({ handle: "moicanoufc", cell }, { stopped: false, path: "/owner/following" });
+  assert.equal(hoverBio, "UFC lightweight contender");
 });

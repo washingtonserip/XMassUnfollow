@@ -1,6 +1,14 @@
 (() => {
   const cellSelector = '[data-testid="UserCell"]';
   const handlePattern = /^\/[A-Za-z0-9_]{1,15}\/?$/;
+  const reservedRoutes = new Set([
+    "home", "explore", "notifications", "messages", "chat", "calls", "grok",
+    "i", "search", "compose", "settings", "login", "signup", "logout",
+    "tos", "privacy", "about", "jobs", "download", "premium", "lists",
+    "bookmarks", "communities", "articles", "history", "subscriptions",
+    "verified_followers", "followers", "following"
+  ]);
+  const confirmationDialogSelector = '[data-testid="confirmationSheetDialog"], [role="dialog"], [role="alertdialog"], [data-slot*="dialog"]';
   const bioReadVersion = 2;
   let job = null;
   let cacheBusy = false;
@@ -57,20 +65,128 @@
     }
   }
 
+  function cellAnchors(cell) {
+    const all = [...(cell.querySelectorAll('a[href]') || [])];
+    return all.length ? all : [...(cell.querySelectorAll('a[href^="/"]') || [])];
+  }
+
+  function anchorHandle(anchor) {
+    try {
+      const url = new URL(anchor.href, location.origin);
+      if (url.origin !== location.origin && url.hostname !== "x.com" && url.hostname !== "www.x.com") return null;
+      if (!handlePattern.test(url.pathname)) return null;
+      const handle = url.pathname.split("/")[1];
+      return reservedRoutes.has(handle.toLowerCase()) ? null : handle;
+    } catch {
+      return null;
+    }
+  }
+
   function profileAnchorFromCell(cell) {
-    return [...cell.querySelectorAll('a[href^="/"]')]
-      .find((a) => handlePattern.test(new URL(a.href).pathname));
+    const candidates = cellAnchors(cell)
+      .map((anchor) => ({ anchor, handle: anchorHandle(anchor) }))
+      .filter((item) => item.handle);
+    if (!candidates.length) return null;
+    const handleAnchor = candidates.find(({ anchor, handle }) =>
+      (anchor.textContent || "").trim().toLowerCase() === `@${handle.toLowerCase()}`
+    );
+    return (handleAnchor || candidates[0]).anchor;
   }
 
   function handleFromCell(cell) {
     const anchor = profileAnchorFromCell(cell);
-    return anchor ? new URL(anchor.href).pathname.split("/")[1] : null;
+    return anchor ? anchorHandle(anchor) : null;
+  }
+
+  function isFollowingButton(button) {
+    const testId = button.getAttribute?.("data-testid") || "";
+    const text = (button.textContent || "").trim();
+    const aria = (button.getAttribute?.("aria-label") || "").trim();
+    return testId.endsWith("-unfollow") || text === "Following" || /^Following\s+@/i.test(aria);
+  }
+
+  function isFollowActionButton(button) {
+    const testId = button.getAttribute?.("data-testid") || "";
+    const text = (button.textContent || "").trim();
+    const aria = (button.getAttribute?.("aria-label") || "").trim();
+    return isFollowingButton(button) || testId.endsWith("-follow") ||
+      /^(Follow|Follow back|Pending|Requested)$/i.test(text) ||
+      /^Follow\s+@/i.test(aria);
+  }
+
+  function userCells() {
+    const legacy = [...document.querySelectorAll(cellSelector)];
+    if (legacy.length) return legacy;
+    const root = document.querySelector?.('main, [role="main"]') || document.body || document;
+    const isExcluded = (node) => Boolean(node?.closest?.('aside, [role="complementary"], nav, header, footer, [role="dialog"], [role="alertdialog"], [data-base-ui-portal], [data-testid*="HoverCard"]'));
+    const allButtons = [...(root.querySelectorAll?.('button, [role="button"]') || [])].filter((btn) => !isExcluded(btn));
+    const followingButtons = allButtons.filter(isFollowingButton);
+    if (!followingButtons.length) return [];
+    const followActionButtons = allButtons.filter(isFollowActionButton);
+    const isBoundary = (node) => {
+      if (!node || node === root || node === document.body || node === document.documentElement) return true;
+      const role = node.getAttribute?.("role") || "";
+      if (["main", "list", "feed", "region", "tablist"].includes(role)) return true;
+      const tag = (node.tagName || "").toUpperCase();
+      return ["MAIN", "SECTION", "NAV", "HEADER", "ASIDE", "BODY", "HTML"].includes(tag);
+    };
+    const hasHeaderControls = (node) => Boolean(node.querySelector?.('[role="tablist"], [role="tab"], h1, h2'));
+    const cells = [];
+    const seenCells = new Set();
+    for (const btn of followingButtons) {
+      let row = null;
+      let node = btn.parentElement;
+      while (node && !isBoundary(node)) {
+        if (followActionButtons.filter((other) => node.contains(other)).length > 1) break;
+        if (hasHeaderControls(node)) break;
+        if (profileAnchorFromCell(node)) row = node;
+        node = node.parentElement;
+      }
+      if (row && !seenCells.has(row)) {
+        seenCells.add(row);
+        cells.push(row);
+      }
+    }
+    return cells;
+  }
+
+  function findScrollContainer() {
+    const probe = userCells()[0] || document.querySelector?.('main, [role="main"]');
+    let node = probe;
+    while (node && node !== document.body && node !== document.documentElement) {
+      const overflowY = typeof getComputedStyle === "function" ? getComputedStyle(node).overflowY : "";
+      if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight + 20) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function scrollFeedBy(delta) {
+    const before = window.scrollY;
+    window.scrollBy({ top: delta, behavior: "auto" });
+    if (typeof window.scrollY === "number" && window.scrollY !== before) return;
+    const container = findScrollContainer();
+    if (container) {
+      if (typeof container.scrollBy === "function") container.scrollBy({ top: delta, behavior: "auto" });
+      else container.scrollTop += delta;
+    }
+  }
+
+  function scrollFeedToTop() {
+    window.scrollTo({ top: 0, behavior: "auto" });
+    const container = findScrollContainer();
+    if (container) {
+      if (typeof container.scrollTo === "function") container.scrollTo({ top: 0, behavior: "auto" });
+      else container.scrollTop = 0;
+    }
   }
 
   function profileFromCell(cell) {
     const anchor = profileAnchorFromCell(cell);
     if (!anchor) return null;
-    const handle = new URL(anchor.href).pathname.split("/")[1];
+    const handle = anchorHandle(anchor) || new URL(anchor.href, location.origin).pathname.split("/")[1];
     const lines = (cell.innerText || "").split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
     const handleLabel = `@${handle}`.toLowerCase();
     const isInterfaceLabel = (line) => /^(following|follow|follows you|verified|subscribe)$/i.test(line) || /^followed by\b/i.test(line);
@@ -100,26 +216,45 @@
       return value && value !== name && value !== handle && value !== `@${handle}` && !isInterfaceLabel(value);
     });
     const bio = explicitBioText || visibleBio || (bioNode?.innerText || bioNode?.textContent || "").replace(/\s+/g, " ").trim();
-    const verified = Boolean(cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"]'));
-    const followsYou = [...cell.querySelectorAll("span")].some((s) => s.textContent.trim() === "Follows you");
+    const verified = Boolean(
+      cell.querySelector('[data-testid="icon-verified"], [aria-label="Verified account"], [aria-label*="Verified" i], svg[aria-label*="verified" i]') ||
+      [...(cell.querySelectorAll("svg title") || [])].some((title) => /verified/i.test(title.textContent || ""))
+    );
+    const followsYou = [...(cell.querySelectorAll("span, div") || [])].some((el) => (el.textContent || "").trim() === "Follows you") ||
+      lines.some((line) => line === "Follows you");
     return { handle, name, bio, bioChecked: Boolean(bio), avatarUrl, verified, followsYou, followersCount: null, followingCount: null, followersLabel: "", followingLabel: "", cell };
   }
 
+  function extractHoverBioText(card, handle) {
+    const explicit = card.querySelector('[data-testid="UserDescription"], [data-testid="UserBio"]');
+    const explicitText = (explicit?.innerText || explicit?.textContent || "").replace(/\s+/g, " ").trim();
+    if (explicitText) return explicitText;
+    const lines = (card.innerText || "").split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const handleLabel = `@${handle}`.toLowerCase();
+    const handleIndex = lines.findIndex((line) => line.toLowerCase() === handleLabel);
+    if (handleIndex < 0) return "";
+    const isMeta = (line) => /^(following|follow|follows you|verified|subscribe)$/i.test(line) ||
+      /^followed by\b/i.test(line) || /^[\d.,]+\s*(?:[kmb]|mil|mi|bi|万|億)?\s*(following|followers)$/i.test(line);
+    return lines.slice(handleIndex + 1).filter((line) => !isMeta(line)).join(" ");
+  }
+
   async function readHoverBio(profile, run) {
-    const anchors = [...profile.cell.querySelectorAll('a[href^="/"]')].filter((anchor) => {
-      try { return new URL(anchor.href).pathname.toLowerCase() === `/${profile.handle.toLowerCase()}`; }
+    const anchors = cellAnchors(profile.cell).filter((anchor) => {
+      try { return new URL(anchor.href, location.origin).pathname.toLowerCase() === `/${profile.handle.toLowerCase()}`; }
       catch { return false; }
     });
-    const anchor = anchors.find((item) => item.closest('[data-testid="User-Name"]')) || anchors[0];
+    const anchor = anchors.find((item) => item.closest?.('[data-testid="User-Name"]')) || anchors[0];
     if (!anchor) return null;
-    const hoverCards = () => [...document.querySelectorAll('[data-testid*="HoverCard"]')];
-    const cardForProfile = () => hoverCards().find((card) =>
-      [...card.querySelectorAll('a[href^="/"]')].some((link) => {
-        try { return new URL(link.href).pathname.toLowerCase() === `/${profile.handle.toLowerCase()}`; }
+    const hoverCards = () => [...document.querySelectorAll('[data-testid*="HoverCard"], [data-base-ui-portal] > *, [data-slot*="hover"], [data-slot*="popover"], [role="dialog"]')];
+    const cardForProfile = () => hoverCards().find((card) => {
+      if (card.contains?.(profile.cell) || profile.cell.contains?.(card)) return false;
+      return cellAnchors(card).some((link) => {
+        try { return new URL(link.href, location.origin).pathname.toLowerCase() === `/${profile.handle.toLowerCase()}`; }
         catch { return false; }
-      }));
+      });
+    });
     try {
-      anchor.scrollIntoView({ block: "nearest", behavior: "instant" });
+      anchor.scrollIntoView?.({ block: "nearest", behavior: "instant" });
       if (typeof PointerEvent === "function") {
         anchor.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse", relatedTarget: document.body }));
       }
@@ -129,8 +264,7 @@
         if (run.stopped || location.pathname !== run.path) return null;
         const card = cardForProfile();
         if (card) {
-          const bio = card.querySelector('[data-testid="UserDescription"], [data-testid="UserBio"]');
-          const text = (bio?.innerText || bio?.textContent || "").replace(/\s+/g, " ").trim();
+          const text = extractHoverBioText(card, profile.handle);
           if (text) return text;
           if (!cardSeenAt) cardSeenAt = Date.now();
           if (Date.now() - cardSeenAt >= 900) return "";
@@ -179,8 +313,14 @@
       });
       const following = linkFor("following");
       const followers = linkFor("followers") || linkFor("verified_followers");
-      const followingLabel = following?.querySelector("span")?.textContent?.trim() || "";
-      const followersLabel = followers?.querySelector("span")?.textContent?.trim() || "";
+      const countFromLink = (link) => {
+        const spanText = link?.querySelector("span")?.textContent?.trim();
+        if (spanText && /\d/.test(spanText)) return spanText;
+        const match = (link?.textContent || "").trim().match(/^([\d.,]+\s*(?:[kmb]|mil|mi|bi|万|億)?)\b/iu);
+        return match ? match[1] : "";
+      };
+      const followingLabel = countFromLink(following);
+      const followersLabel = countFromLink(followers);
       if (!followingLabel || !followersLabel) logIssue("warning", "Follower or following count was unavailable.", `@${handle}`);
       const name = doc.querySelector("main h1")?.textContent?.trim() || handle;
       const bio = (doc.querySelector('[data-testid="UserDescription"], main [dir="auto"].whitespace-pre-wrap')?.textContent || "").replace(/\s+/g, " ").trim();
@@ -205,10 +345,7 @@
   }
 
   function followingButton(cell) {
-    return [...cell.querySelectorAll('button, [role="button"]')].find((button) => {
-      const testId = button.getAttribute("data-testid") || "";
-      return testId.endsWith("-unfollow") || button.textContent.trim() === "Following";
-    });
+    return [...cell.querySelectorAll('button, [role="button"]')].find(isFollowingButton);
   }
 
   function matches(profile, settings) {
@@ -291,7 +428,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1 } };
+    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1, structuralCells: 1 } };
   }
 
   function validSettings(settings) {
@@ -307,25 +444,49 @@
     status = { ...status, message };
   }
 
-  async function waitForConfirmation(handle, run) {
+  function confirmationButton(dialog) {
+    if (!dialog) return null;
+    return dialog.querySelector('[data-testid="confirmationSheetConfirm"]') ||
+      [...dialog.querySelectorAll('button, [role="button"]')]
+        .find((button) => /^(unfollow|confirm)$/i.test((button.textContent || "").trim()));
+  }
+
+  function cancelConfirmationButton(dialog) {
+    if (!dialog) return null;
+    return dialog.querySelector('[data-testid="confirmationSheetCancel"]') ||
+      [...dialog.querySelectorAll('button, [role="button"]')]
+        .find((button) => /^(cancel|close)$/i.test((button.textContent || "").trim()));
+  }
+
+  async function waitForConfirmation(handle, run, name = "") {
+    const lowerHandle = `@${handle.toLowerCase()}`;
+    const lowerName = name.trim().toLowerCase();
     for (let i = 0; i < 30; i++) {
       if (run.stopped) return null;
-      const dialog = document.querySelector('[data-testid="confirmationSheetDialog"], [role="dialog"]');
-      const button = dialog?.querySelector('[data-testid="confirmationSheetConfirm"]');
-      if (button && dialog.textContent.toLowerCase().includes(`@${handle.toLowerCase()}`)) return button;
+      const dialog = [...document.querySelectorAll(confirmationDialogSelector)].find((item) => {
+        const text = (item.textContent || "").toLowerCase();
+        return text.includes(lowerHandle) || (lowerName.length >= 2 && text.includes(`unfollow ${lowerName}`));
+      });
+      const button = confirmationButton(dialog);
+      if (button) return button;
       await sleep(100);
     }
     return null;
   }
 
   function dismissConfirmation() {
-    const dialog = document.querySelector('[data-testid="confirmationSheetDialog"], [role="dialog"]');
-    dialog?.querySelector('[data-testid="confirmationSheetCancel"]')?.click();
+    for (const dialog of document.querySelectorAll(confirmationDialogSelector)) {
+      const cancel = cancelConfirmationButton(dialog);
+      if (cancel) {
+        cancel.click();
+        return;
+      }
+    }
   }
 
   async function waitForUnfollow(handle) {
     for (let i = 0; i < 40; i++) {
-      const cell = [...document.querySelectorAll(cellSelector)]
+      const cell = userCells()
         .find((item) => profileFromCell(item)?.handle.toLowerCase() === handle.toLowerCase());
       if (!cell || !followingButton(cell)) return true;
       await sleep(200);
@@ -340,7 +501,7 @@
     await sleep(250);
     if (run.stopped || !isFollowingPage() || location.pathname !== run.path) return false;
     button.click();
-    const confirmButton = await waitForConfirmation(profile.handle, run);
+    const confirmButton = await waitForConfirmation(profile.handle, run, profile.name);
     if (!confirmButton) {
       dismissConfirmation();
       if (run.stopped) return false;
@@ -365,7 +526,7 @@
       const cached = await cachedEntries(run.path);
       while (!run.stopped) {
         if (location.pathname !== run.path) throw new Error("Page changed. Scan stopped.");
-        const fresh = [...document.querySelectorAll(cellSelector)]
+        const fresh = userCells()
           .map((cell) => ({ cell, handle: handleFromCell(cell) }))
           .filter((p) => p.handle && !seen.has(p.handle.toLowerCase()));
         if (fresh.length) idle = 0;
@@ -432,7 +593,7 @@
         if (cacheChanged) await chrome.storage.local.set({ [storageKey]: [...cached.values()] });
         status.message = `Scanning… ${status.scanned} new profiles checked; ${status.skippedCached} cached profiles skipped${status.unavailableCounts ? `; ${status.unavailableCounts} counts unavailable` : ""}${status.unavailableBios ? `; ${status.unavailableBios} bios unavailable` : ""}.`;
         if (run.stopped || status.scanned >= run.settings.scanLimit) break;
-        window.scrollBy({ top: Math.max(600, window.innerHeight * .8), behavior: "auto" });
+        scrollFeedBy(Math.max(600, window.innerHeight * .8));
         await sleep(900);
         if (!fresh.length) idle++;
         if (idle >= 5) break;
@@ -466,7 +627,7 @@
       for (const [key, entry] of missing) {
         if (run.stopped || location.pathname !== run.path) break;
         status.message = `Loading details for @${entry.handle}…`;
-        const cell = [...document.querySelectorAll(cellSelector)].find((item) => handleFromCell(item)?.toLowerCase() === key);
+        const cell = userCells().find((item) => handleFromCell(item)?.toLowerCase() === key);
         if (cell && !entry.bioChecked) {
           const bio = await readHoverBio({ ...entry, cell }, run);
           if (bio !== null) {
@@ -514,13 +675,13 @@
     let emptyScrolls = 0;
     let waitBeforeNext = false;
     try {
-      window.scrollTo({ top: 0, behavior: "auto" });
+      scrollFeedToTop();
       await sleep(900);
       while (!run.stopped && status.unfollowed < run.selected.size) {
         await pausePoint(run);
         if (run.stopped) break;
         if (location.pathname !== run.path || !isFollowingPage()) throw new Error("Page changed. Stopped.");
-        const profiles = [...document.querySelectorAll(cellSelector)].map(profileFromCell).filter(Boolean);
+        const profiles = userCells().map(profileFromCell).filter(Boolean);
         const fresh = profiles.filter((p) => !seen.has(p.handle.toLowerCase()));
         if (fresh.length) emptyScrolls = 0;
         for (const profile of fresh) {
@@ -571,7 +732,7 @@
           }
         }
         if (run.stopped || status.unfollowed >= run.selected.size) break;
-        window.scrollBy({ top: Math.max(600, window.innerHeight * .8), behavior: "auto" });
+        scrollFeedBy(Math.max(600, window.innerHeight * .8));
         await sleep(900);
         await pausePoint(run);
         if (run.stopped) break;
