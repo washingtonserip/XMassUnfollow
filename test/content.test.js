@@ -359,7 +359,7 @@ test("finds Following rows and filters non-followers when X omits data-testid at
     }, [
       makeDomNode("div", {}, [
         makeDomNode("div", {}, headerChildren),
-        makeDomNode("button", { textContent: buttonLabel })
+        makeDomNode("button", { textContent: buttonLabel, attrs: { "aria-label": `Unfollow @${handle}` } })
       ]),
       ...(bio ? [makeDomNode("div", { textContent: bio }, bioChildren)] : [])
     ]);
