@@ -346,20 +346,23 @@ function matchesSimpleSelector(node, selector) {
   return false;
 }
 
-test("finds Following rows and filters non-followers when X omits data-testid attributes", async () => {
-  const buildRow = ({ name, handle, followsYou, bio, mention, buttonLabel = "Following" }) => {
+for (const ui of [
+  { lang: "English", following: "Following", unfollow: "Unfollow", followsYou: "Follows you" },
+  { lang: "Portuguese", following: "Seguindo", unfollow: "Deixar de seguir", followsYou: "Segue você" }
+]) test(`finds Following rows and filters non-followers when X omits data-testid attributes (${ui.lang})`, async () => {
+  const buildRow = ({ name, handle, followsYou, bio, mention, buttonLabel = ui.following }) => {
     const bioChildren = mention ? [makeDomNode("a", { href: `https://x.com/${mention}`, textContent: `@${mention}` })] : [];
     const headerChildren = [
       makeDomNode("a", { href: `https://x.com/${handle}`, textContent: name, scrollIntoView() {}, dispatchEvent() {} }),
       makeDomNode("a", { href: `https://x.com/${handle}`, textContent: `@${handle}`, scrollIntoView() {}, dispatchEvent() {} }),
-      ...(followsYou ? [makeDomNode("div", { textContent: "Follows you" })] : [])
+      ...(followsYou ? [makeDomNode("div", { textContent: ui.followsYou })] : [])
     ];
     return makeDomNode("div", {
-      innerText: [name, `@${handle}`, ...(followsYou ? ["Follows you"] : []), buttonLabel, ...(bio ? [bio] : [])].join("\n")
+      innerText: [name, `@${handle}`, ...(followsYou ? [ui.followsYou] : []), buttonLabel, ...(bio ? [bio] : [])].join("\n")
     }, [
       makeDomNode("div", {}, [
         makeDomNode("div", {}, headerChildren),
-        makeDomNode("button", { textContent: buttonLabel, attrs: { "aria-label": `Unfollow @${handle}` } })
+        makeDomNode("button", { textContent: buttonLabel, attrs: { "aria-label": `${ui.unfollow} @${handle}` } })
       ]),
       ...(bio ? [makeDomNode("div", { textContent: bio }, bioChildren)] : [])
     ]);
@@ -370,7 +373,7 @@ test("finds Following rows and filters non-followers when X omits data-testid at
     name: "Renato Moicano", handle: "moicanoufc", followsYou: false,
     bio: "@moneynoicanomma sponsoring: test@example.com", mention: "moneynoicanomma"
   });
-  const sidebarRow = buildRow({ name: "Sidebar User", handle: "sidebaruser", followsYou: false, bio: "Should be ignored", buttonLabel: "Following" });
+  const sidebarRow = buildRow({ name: "Sidebar User", handle: "sidebaruser", followsYou: false, bio: "Should be ignored", buttonLabel: ui.following });
   const aside = makeDomNode("aside", {}, [sidebarRow]);
   const tabsHeader = makeDomNode("div", {}, [
     makeDomNode("h2", { textContent: "Washington.ltda" }),
@@ -440,4 +443,24 @@ test("matches XDS confirmation dialog and hover card without legacy data-testid 
   assert.equal(foundConfirm, confirmButton);
   const hoverBio = await api.readHoverBio({ handle: "moicanoufc", cell }, { stopped: false, path: "/owner/following" });
   assert.equal(hoverBio, "UFC lightweight contender");
+});
+
+test("matches Portuguese confirmation dialog buttons", async () => {
+  const confirmButton = makeDomNode("button", { textContent: "Deixar de seguir" });
+  const cancelButton = makeDomNode("button", { textContent: "Cancelar" });
+  const dialog = makeDomNode("div", {
+    attrs: { role: "dialog" },
+    textContent: "Deixar de seguir Renato Moicano? Os posts dele não aparecerão mais."
+  }, [confirmButton, cancelButton]);
+  const body = makeDomNode("body", {}, [dialog]);
+  const document = {
+    body,
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
+    querySelector: (selector) => body.querySelector(selector)
+  };
+  const api = loadContent(document, {}, Math.random, {
+    setTimeout: (callback) => { queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  assert.equal(await api.waitForConfirmation("moicanoufc", { stopped: false }, "Renato Moicano"), confirmButton);
 });
