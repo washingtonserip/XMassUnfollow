@@ -384,6 +384,7 @@ function render(result) {
   const longBreakReady = result.capabilities?.longBreak === 1;
   const newScanReady = result.capabilities?.scanNewOnly === 1;
   const pauseReady = result.capabilities?.pauseResume === 1;
+  const structuralReady = result.capabilities?.structuralCells === 1;
   currentStatus = status;
   const paused = status.phase === "paused";
   const pausing = status.phase === "pausing";
@@ -398,7 +399,7 @@ function render(result) {
     status.phase === "enriching" ? "Stop loading" : "Stop scan";
   for (const id of fields) $(id).disabled = locked;
   updateBioFields(locked);
-  $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
+  $("scanButton").disabled = locked || tabId === null || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady || !structuralReady;
   const reviewReady = scan.valid && scan.complete;
   $("review").hidden = !reviewReady;
   if (reviewReady) {
@@ -412,7 +413,7 @@ function render(result) {
     $("startButton").textContent = paused ? "Resume unfollow" : "Unfollow selected profiles";
     $("startButton").disabled = running || status.phase === "done" ||
       (paused ? status.unfollowed >= status.target : selected === 0) ||
-      !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady;
+      !historyReady || !bioReaderReady || !timingReady || !longBreakReady || !newScanReady || !pauseReady || !structuralReady;
   } else {
     renderedVersion = -1;
     $("startButton").disabled = true;
@@ -427,6 +428,7 @@ function render(result) {
     !pauseReady ? "Refresh the X Following tab to enable pause and resume." :
     !bioReaderReady ? "Refresh the X Following tab to load the updated bio reader, then scan again." :
     !newScanReady ? "Refresh the X Following tab to scan only new profiles." :
+    !structuralReady ? "Refresh the X Following tab to load updated profile detection." :
     !historyReady ? "Refresh the X Following tab, then scan again to enable unfollow history." :
     !scan.valid && status.phase === "ready" ? "Filters changed. Scan again." :
     ["unfollowing", "pausing", "paused", "stopping", "done"].includes(status.phase) ?
@@ -685,6 +687,7 @@ $("settingsForm").addEventListener("submit", async (event) => {
     if (linked.capabilities?.pauseResume !== 1) throw new Error("Refresh the X Following tab to enable pause and resume, then scan again.");
     if (linked.capabilities?.bioReadVersion !== 2) throw new Error("Refresh the X Following tab, then scan again to load bios correctly.");
     if (linked.capabilities?.scanNewOnly !== 1) throw new Error("Refresh the X Following tab, then scan again to include only new profiles.");
+    if (linked.capabilities?.structuralCells !== 1) throw new Error("Refresh the X Following tab, then scan again with updated profile detection.");
     if (linked.capabilities?.unfollowHistory !== 1) throw new Error("Refresh the X Following tab, then scan again before unfollowing.");
     await chrome.tabs.update(tabId, { active: true });
     const result = await send("START", { settings });
