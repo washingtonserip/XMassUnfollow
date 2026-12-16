@@ -456,8 +456,19 @@ async function init() {
   updateFilterBadges();
   for (const id of ["identityGroup", "bioGroup", "audienceGroup", "keepGroup"]) $(id).open = false;
   const requestedTabId = Number(new URLSearchParams(location.search).get("tabId"));
-  if (Number.isSafeInteger(requestedTabId) && requestedTabId > 0) {
-    tabId = requestedTabId;
+  let resolvedTabId = Number.isSafeInteger(requestedTabId) && requestedTabId > 0 ? requestedTabId : null;
+  if (resolvedTabId === null) {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab?.id) continue;
+      try {
+        const res = await chrome.tabs.sendMessage(tab.id, { type: "GET_STATUS", settings: {} });
+        if (res?.isFollowing) { resolvedTabId = tab.id; break; }
+      } catch { /* Ignore tabs without the Following page content script. */ }
+    }
+  }
+  if (resolvedTabId !== null) {
+    tabId = resolvedTabId;
     $("scanButton").disabled = false;
     $("xTabButton").disabled = false;
     await refresh();

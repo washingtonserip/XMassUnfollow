@@ -102,7 +102,7 @@
     const testId = button.getAttribute?.("data-testid") || "";
     const text = (button.textContent || "").trim();
     const aria = (button.getAttribute?.("aria-label") || "").trim();
-    return testId.endsWith("-unfollow") || text === "Following" || /^Following\s+@/i.test(aria);
+    return testId.endsWith("-unfollow") || text === "Following" || /^(Following|Unfollow)\s+@/i.test(aria);
   }
 
   function isFollowActionButton(button) {
@@ -428,7 +428,7 @@
   }
 
   function response(settings) {
-    return { status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1, structuralCells: 1 } };
+    return { isFollowing: isFollowingPage(), status: { ...status }, scan: publicScan(settings), capabilities: { unfollowHistory: 1, bioReadVersion, randomInterval: 1, longBreak: 1, scanNewOnly: 1, pauseResume: 1, structuralCells: 1 } };
   }
 
   function validSettings(settings) {
