@@ -472,39 +472,67 @@
     status = { ...status, message };
   }
 
+  const normalizedText = (node) => (node?.textContent || "").replace(/\s+/g, " ").trim();
+  const hoverCardSelector = '[data-testid*="HoverCard"], [data-slot*="hover-card"], [data-slot*="preview-card"]';
+
+  function labelledButton(dialog, pattern) {
+    const buttons = [...dialog.querySelectorAll('button, [role="button"]')];
+    const direct = buttons.find((button) => pattern.test(normalizedText(button)));
+    if (direct) return direct;
+    // Some X builds render the label in a span inside a clickable element without a button role.
+    const label = [...dialog.querySelectorAll("span, div")].find((node) => pattern.test(normalizedText(node)));
+    return label ? (label.closest?.('button, [role="button"], [tabindex]') || label) : null;
+  }
+
   function confirmationButton(dialog) {
     if (!dialog) return null;
-    return dialog.querySelector('[data-testid="confirmationSheetConfirm"]') ||
-      [...dialog.querySelectorAll('button, [role="button"]')]
-        .find((button) => confirmPattern.test((button.textContent || "").trim()));
+    return dialog.querySelector('[data-testid="confirmationSheetConfirm"]') || labelledButton(dialog, confirmPattern);
   }
 
   function cancelConfirmationButton(dialog) {
     if (!dialog) return null;
-    return dialog.querySelector('[data-testid="confirmationSheetCancel"]') ||
-      [...dialog.querySelectorAll('button, [role="button"]')]
-        .find((button) => cancelPattern.test((button.textContent || "").trim()));
+    return dialog.querySelector('[data-testid="confirmationSheetCancel"]') || labelledButton(dialog, cancelPattern);
+  }
+
+  // Innermost dialogs first so an outer layer never hides the real popup; hover cards are never confirmations.
+  function confirmationDialogs() {
+    const dialogs = [...document.querySelectorAll(confirmationDialogSelector)]
+      .filter((item) => !item.closest?.(hoverCardSelector));
+    return dialogs.filter((item) => !dialogs.some((other) => other !== item && item.contains?.(other) && confirmationButton(other)))
+      .sort((a, b) => Number(b.getAttribute?.("data-testid") === "confirmationSheetDialog") -
+        Number(a.getAttribute?.("data-testid") === "confirmationSheetDialog"));
+  }
+
+  function mentionsProfile(dialog, handle, name) {
+    const text = normalizedText(dialog).toLowerCase();
+    const lowerHandle = `@${handle.toLowerCase()}`;
+    const at = text.indexOf(lowerHandle);
+    const handleHit = at >= 0 && !/[a-z0-9_]/i.test(text[at + lowerHandle.length] || "");
+    const lowerName = name.replace(/\s+/g, " ").trim().toLowerCase();
+    return handleHit || (lowerName.length >= 2 &&
+      labels.unfollow.some((word) => text.includes(`${word.toLowerCase()} ${lowerName}`)));
   }
 
   async function waitForConfirmation(handle, run, name = "") {
-    const lowerHandle = `@${handle.toLowerCase()}`;
-    const lowerName = name.trim().toLowerCase();
     for (let i = 0; i < 30; i++) {
       if (run.stopped) return null;
-      const dialog = [...document.querySelectorAll(confirmationDialogSelector)].find((item) => {
-        const text = (item.textContent || "").toLowerCase();
-        return text.includes(lowerHandle) || (lowerName.length >= 2 &&
-          labels.unfollow.some((word) => text.includes(`${word.toLowerCase()} ${lowerName}`)));
-      });
-      const button = confirmationButton(dialog);
-      if (button) return button;
+      for (const dialog of confirmationDialogs()) {
+        if (!mentionsProfile(dialog, handle, name)) continue;
+        const button = confirmationButton(dialog);
+        if (button) return button;
+      }
       await sleep(100);
     }
+    const seen = confirmationDialogs().slice(0, 3).map((dialog) => {
+      const buttons = [...dialog.querySelectorAll('button, [role="button"]')].map((b) => JSON.stringify(normalizedText(b))).join(", ");
+      return `"${normalizedText(dialog).slice(0, 120)}" buttons: [${buttons}]`;
+    });
+    logIssue("warning", `No confirmation button found for @${handle}. Dialogs seen: ${seen.join(" | ") || "none"}`, `@${handle}`);
     return null;
   }
 
   function dismissConfirmation() {
-    for (const dialog of document.querySelectorAll(confirmationDialogSelector)) {
+    for (const dialog of confirmationDialogs()) {
       const cancel = cancelConfirmationButton(dialog);
       if (cancel) {
         cancel.click();
