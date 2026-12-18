@@ -466,6 +466,44 @@ test("matches Portuguese confirmation dialog buttons", async () => {
 });
 
 
+for (const handle of ["grok", "_kaitodev", "omeralpi_"]) test(`skips hover cards and non-breaking spaces when confirming @${handle}`, async () => {
+  const hoverButton = makeDomNode("button", { textContent: "Seguindo" });
+  const hoverCard = makeDomNode("div", {
+    attrs: { role: "dialog", "data-testid": "HoverCard" },
+    textContent: `Name @${handle} Seguindo 10 Seguindo 20 Seguidores`
+  }, [hoverButton]);
+  const confirmButton = makeDomNode("button", { textContent: "Deixar\u00a0de\u00a0seguir" });
+  const cancelButton = makeDomNode("button", { textContent: "Cancelar" });
+  const popup = makeDomNode("div", {
+    attrs: { role: "alertdialog" },
+    textContent: `Deixar de seguir @${handle}? Os posts dessa pessoa não aparecerão mais.`
+  }, [cancelButton, confirmButton]);
+  const layer = makeDomNode("div", { attrs: { role: "dialog" }, textContent: `Deixar de seguir @${handle}?` }, [popup]);
+  const body = makeDomNode("body", {}, [hoverCard, layer]);
+  const document = {
+    body,
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
+    querySelector: (selector) => body.querySelector(selector)
+  };
+  const api = loadContent(document, {}, Math.random, {
+    setTimeout: (callback) => { queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  assert.equal(await api.waitForConfirmation(handle, { stopped: false }, "Name"), confirmButton);
+});
+
+test("does not confirm a dialog for a longer handle that starts with the target handle", async () => {
+  const confirmButton = makeDomNode("button", { textContent: "Deixar de seguir" });
+  const dialog = makeDomNode("div", { attrs: { role: "dialog" }, textContent: "Deixar de seguir @grokking?" }, [confirmButton]);
+  const body = makeDomNode("body", {}, [dialog]);
+  const document = { body, querySelectorAll: (s) => body.querySelectorAll(s), querySelector: (s) => body.querySelector(s) };
+  const api = loadContent(document, {}, Math.random, {
+    setTimeout: (callback) => { queueMicrotask(callback); return 1; },
+    clearTimeout: () => {}
+  });
+  assert.equal(await api.waitForConfirmation("grok", { stopped: false }), null);
+});
+
 test("custom intervals and batch breaks drive the delay plan and reject invalid settings", () => {
   const document = { body: {}, querySelectorAll: () => [] };
   const settings = { scanLimit: 50, intervalMin: 5, intervalMax: 10, breakMinutes: 2, breakAfter: 4 };
